@@ -5,6 +5,7 @@ from ls_bayesian.lowrank.eigensolvers import (
     GeneralizedEigensolver,
     LanczosSolver,
     RandomizedDoublePassSolver,
+    RandomizedSinglePassSolver,
     compute_generalized_eigenpairs,
 )
 from ls_bayesian.lowrank.gaussian import LowRankGaussian
@@ -17,6 +18,8 @@ SOLVERS = {
     "double_pass": RandomizedDoublePassSolver(oversampling=4),
     # Sketch larger than the Hessian rank: rank-deficient sketch must be handled.
     "double_pass_rank_deficient_sketch": RandomizedDoublePassSolver(oversampling=10),
+    "single_pass": RandomizedSinglePassSolver(oversampling=4),
+    "single_pass_rank_deficient_sketch": RandomizedSinglePassSolver(oversampling=10),
 }
 
 
@@ -80,8 +83,44 @@ def test_rank_deficient_hessian_is_truncated_to_its_rank(
     dense_setup: helpers.DenseLowRankSetup,
 ) -> None:
     result = _compute(dense_setup, RandomizedDoublePassSolver(oversampling=10), 10)
+    single_pass_result = _compute(dense_setup, RandomizedSinglePassSolver(oversampling=10), 10)
 
     assert result.eigenvalues.size == helpers.HESSIAN_RANK
+    assert single_pass_result.eigenvalues.size == helpers.HESSIAN_RANK
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("solver", "expected_num_hessian_products"),
+    [
+        (RandomizedDoublePassSolver(oversampling=2), 2 * (2 + 2)),
+        (RandomizedSinglePassSolver(oversampling=2), 2 + 2),
+    ],
+    ids=["double_pass", "single_pass"],
+)
+def test_randomized_solvers_use_documented_number_of_hessian_products(
+    dense_setup: helpers.DenseLowRankSetup,
+    solver: GeneralizedEigensolver,
+    expected_num_hessian_products: int,
+) -> None:
+    # The sketch (num_eigenvalues + oversampling = 4) does not exceed the Hessian rank, so no sketch
+    # direction is dropped as numerically null.
+    num_products = 0
+
+    def counting_hessian_action(vector: np.ndarray) -> np.ndarray:
+        nonlocal num_products
+        num_products += 1
+        return dense_setup.apply_hessian(vector)
+
+    solver.solve(
+        counting_hessian_action,
+        dense_setup.reference.apply_precision_operator,
+        dense_setup.reference.apply_covariance_operator,
+        helpers.PARAMETER_SIZE,
+        2,
+    )
+
+    assert num_products == expected_num_hessian_products
 
 
 # --------------------------------------------------------------------------------------------------

@@ -5,6 +5,7 @@ from ls_bayesian.lowrank.eigensolvers import (
     GeneralizedEigenpairs,
     LanczosSolver,
     RandomizedDoublePassSolver,
+    RandomizedSinglePassSolver,
     compute_generalized_eigenpairs,
 )
 from tests.lowrank import helpers
@@ -71,6 +72,10 @@ def test_lanczos_requires_fewer_eigenvalues_than_parameter_size(
 
 
 # --------------------------------------------------------------------------------------------------
-def test_sketch_larger_than_parameter_size_raises(dense_setup: helpers.DenseLowRankSetup) -> None:
+@pytest.mark.parametrize("solver_type", [RandomizedDoublePassSolver, RandomizedSinglePassSolver])
+def test_sketch_larger_than_parameter_size_raises(
+    dense_setup: helpers.DenseLowRankSetup,
+    solver_type: type[RandomizedDoublePassSolver | RandomizedSinglePassSolver],
+) -> None:
     with pytest.raises(ValueError, match="Sketch size"):
-        _compute(dense_setup, RandomizedDoublePassSolver(oversampling=helpers.PARAMETER_SIZE), 2)
+        _compute(dense_setup, solver_type(oversampling=helpers.PARAMETER_SIZE), 2)

@@ -40,7 +40,13 @@ test helpers) wire concrete pieces together.
   the infinity-mHMC of Beskos et al. (2017) with a fixed Gaussian `approximation` as mass matrix
   (leapfrog of angle `step_width`, `num_steps` steps, optional step angle `jitter`); `integrate`
   gives a trajectory with its energy error, also after every step.
-- `lowrank/`: placeholder.
+- `lowrank/`: low-rank Laplace approximation of the posterior. `eigensolvers.py` solves the
+  generalized problem `H v = lambda Q v` matrix-free (`GeneralizedEigensolver` strategies:
+  `LanczosSolver` via ARPACK, `RandomizedDoublePassSolver` with `2(k+p)` Hessian products,
+  `RandomizedSinglePassSolver` with `k+p` products at lower accuracy, all after Saibaba et al.
+  2016); `LowRankGaussian` (`gaussian.py`) turns the eigenpairs into covariance/precision actions,
+  samples, pointwise variance and log-determinant ratio over a `ReferenceCovariance` ABC
+  (`interfaces.py`).
 
 Tutorial notebooks (`tutorials/<sub>/`) are executed as integration tests via
 `tests/notebook_helpers.py` — keep them runnable. Tests per subpackage: `unit/`,

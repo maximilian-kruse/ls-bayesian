@@ -18,6 +18,8 @@ Classes:
     GeneralizedEigensolver: ABC strategy interface for generalized eigensolvers.
     LanczosSolver: Implicitly restarted Lanczos method (ARPACK).
     RandomizedDoublePassSolver: Randomized double-pass algorithm (Saibaba et al., 2016).
+    RandomizedSinglePassSolver: Randomized single-pass algorithm (Saibaba et al., 2016), half the
+        Hessian products of the double pass at lower accuracy.
 
 Functions:
     compute_generalized_eigenpairs: Solve the problem with a given solver and discard eigenvalues
@@ -213,6 +215,81 @@ class RandomizedDoublePassSolver(GeneralizedEigensolver):
         basis = _orthonormalize_in_precision_inner_product(sketch, precision_action)
         basis = _orthonormalize_in_precision_inner_product(basis, precision_action)
         projected_hessian = basis.T @ _apply_columnwise(hessian_action, basis)
+        projected_hessian = 0.5 * (projected_hessian + projected_hessian.T)
+        eigenvalues, rotation = np.linalg.eigh(projected_hessian)
+        descending_order = np.argsort(eigenvalues)[::-1][:num_eigenvalues]
+        return GeneralizedEigenpairs(
+            eigenvalues[descending_order], basis @ rotation[:, descending_order]
+        )
+
+
+# ==================================================================================================
+@dataclass(frozen=True)
+class RandomizedSinglePassSolver(GeneralizedEigensolver):
+    r"""Randomized single-pass algorithm for the dominant eigenpairs (Saibaba, Lee, Kitanidis,
+    2016, Algorithm 7).
+
+    1. Sketch with a Gaussian matrix $\Omega \in \mathbb{R}^{n\times(k+p)}$, $\bar Y = H\Omega$
+       and $Y = Q^{-1}\bar Y$.
+    2. $Q$-orthonormalize, $Z^TQZ = I$ with $\mathrm{span}(Z) = \mathrm{span}(Y)$.
+    3. Recover the projected Hessian $T \approx Z^THZ$ from the stored sketch without another
+       product with $H$. From $H \approx QZ\,T\,Z^TQ$ follows
+       $\Omega^T H\Omega = \Omega^T\bar Y \approx F T F^T$ with $F = \Omega^TQZ$, so that
+       $T = F^{+}(\Omega^T\bar Y)F^{+T}$.
+    4. Diagonalize $T = U\Lambda U^T$. The eigenpairs are $(\lambda_i, ZU_i)$.
+
+    This needs only $k+p$ products with $H$, half of the
+    [`RandomizedDoublePassSolver`][ls_bayesian.lowrank.eigensolvers.RandomizedDoublePassSolver].
+    The price is accuracy: the additional error in $T$ is bounded by
+    $2\varepsilon\sqrt{\kappa(Q)}\,\sigma_{\max}^2(\Omega)/\sigma_{\min}^2(F)$ (Theorem 2 of Saibaba
+    et al., 2016), with $\sigma_{\max}(\Omega) \sim \sqrt{n}$, so it deteriorates with the
+    parameter size and the conditioning of $Q$ (e.g. under mesh refinement). Expect larger errors
+    than for the double pass at the same sketch size, and increase `oversampling` accordingly.
+    The paper's Nyström variant (Algorithm 8) is more accurate but needs $2(k+p)$ products with
+    $H$, so it does not save cost.
+
+    Deviation: the paper inverts $F$, which is square. Here $F^+$ is the pseudo-inverse, computed
+    by a least-squares solve, as the $Q$-orthonormalization drops numerically null directions of a
+    rank-deficient sketch (see
+    [`RandomizedDoublePassSolver`][ls_bayesian.lowrank.eigensolvers.RandomizedDoublePassSolver]),
+    which makes $F$ rectangular. Both solves reduce to the paper's formula otherwise.
+
+    Attributes:
+        oversampling (int): Number $p$ of sketch vectors beyond `num_eigenvalues`. Defaults to
+            `20`, the value used in the algorithm boxes of Saibaba et al. (2016).
+        seed (int): Seed of the Gaussian sketch. Defaults to `0`.
+    """
+
+    oversampling: NonNegativeInt = 20
+    seed: int = 0
+
+    # ----------------------------------------------------------------------------------------------
+    @override
+    def solve(
+        self,
+        hessian_action: VectorAction,
+        precision_action: VectorAction,
+        covariance_action: VectorAction,
+        size: PositiveInt,
+        num_eigenvalues: PositiveInt,
+    ) -> GeneralizedEigenpairs:
+        sketch_size = num_eigenvalues + self.oversampling
+        if sketch_size > size:
+            raise ValueError(
+                f"Sketch size {sketch_size} (num_eigenvalues + oversampling) exceeds the "
+                f"parameter size {size}."
+            )
+        gaussian_matrix = np.random.default_rng(self.seed).standard_normal((size, sketch_size))
+        hessian_sketch = _apply_columnwise(hessian_action, gaussian_matrix)
+        basis = _apply_columnwise(covariance_action, hessian_sketch)
+        basis = _orthonormalize_in_precision_inner_product(basis, precision_action)
+        basis = _orthonormalize_in_precision_inner_product(basis, precision_action)
+        sketch_hessian_sketch = gaussian_matrix.T @ hessian_sketch
+        sketch_hessian_sketch = 0.5 * (sketch_hessian_sketch + sketch_hessian_sketch.T)
+        sketch_precision_basis = gaussian_matrix.T @ _apply_columnwise(precision_action, basis)
+        # T = F^+ (Omega^T H Omega) F^{+T}; the second solve returns T^T = T (symmetric input).
+        left_solved = np.linalg.lstsq(sketch_precision_basis, sketch_hessian_sketch, rcond=None)[0]
+        projected_hessian = np.linalg.lstsq(sketch_precision_basis, left_solved.T, rcond=None)[0]
         projected_hessian = 0.5 * (projected_hessian + projected_hessian.T)
         eigenvalues, rotation = np.linalg.eigh(projected_hessian)
         descending_order = np.argsort(eigenvalues)[::-1][:num_eigenvalues]
