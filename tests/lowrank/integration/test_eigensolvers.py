@@ -160,3 +160,25 @@ def test_estimated_pointwise_variance_is_within_statistical_error(
 
     standard_error = np.sqrt(np.sum(off_diagonal**2, axis=1) / num_probes)
     assert np.all(np.abs(variance - np.diag(dense_setup.posterior_covariance)) < 5 * standard_error)
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("decades", [2.0, 4.0, 5.0])
+def test_double_pass_resolves_eigenvalues_across_wide_spectrum(decades: float) -> None:
+    num_eigenvalues = 10
+    reference, hessian, eigenvalues = helpers.create_wide_spectrum_setup(
+        seed=0, num_eigenvalues=num_eigenvalues, decades=decades
+    )
+
+    result = compute_generalized_eigenpairs(
+        lambda vector: hessian @ vector,
+        reference.apply_precision_operator,
+        reference.apply_covariance_operator,
+        helpers.PARAMETER_SIZE,
+        num_eigenvalues,
+        RandomizedDoublePassSolver(oversampling=10),
+        minimum_eigenvalue=0.0,
+    )
+
+    assert result.eigenvalues.shape == (num_eigenvalues,)
+    np.testing.assert_allclose(result.eigenvalues, eigenvalues[:num_eigenvalues], rtol=1e-6)

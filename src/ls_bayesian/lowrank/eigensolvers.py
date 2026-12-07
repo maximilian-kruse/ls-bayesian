@@ -165,7 +165,7 @@ class LanczosSolver(GeneralizedEigensolver):
 @dataclass(frozen=True)
 class RandomizedDoublePassSolver(GeneralizedEigensolver):
     r"""Randomized double-pass algorithm for the dominant eigenpairs (Saibaba, Lee, Kitanidis,
-    2016, Algorithm 3; implemented as `doublePassG` in hIPPYlib, Villa, Petra, Ghattas, 2021).
+    2016, Algorithm 3; see also `doublePassG` in hIPPYlib, Villa, Petra, Ghattas, 2021).
 
     1. Sketch the range of $Q^{-1}H$ with a Gaussian matrix $\Omega \in \mathbb{R}^{n\times(k+p)}$,
        $Y = Q^{-1}H\Omega$ (first pass).
@@ -178,10 +178,14 @@ class RandomizedDoublePassSolver(GeneralizedEigensolver):
     with $H$. The result is accurate for the eigenvalues that are well separated from the
     discarded tail of the spectrum, so oversampling should be chosen accordingly.
 
-    Deviation: the $Q$-orthonormalization uses an eigendecomposition of the Gram matrix $Y^TQY$,
-    applied twice for stability, instead of a Cholesky factorization. This tolerates a sketch of
-    lower numerical rank (e.g. `num_eigenvalues + oversampling` exceeding the rank of $H$), where
-    the Cholesky factorization breaks down, by dropping the numerically null directions.
+    Deviations: (i) hIPPYlib $Q$-orthonormalizes with modified Gram-Schmidt with
+    re-orthogonalization, which zeroes numerically dependent columns and keeps the full basis
+    width. Here the $Q$-orthonormalization uses an eigendecomposition of the Gram matrix
+    $Y^TQY$, applied twice because forming the Gram matrix squares the condition number of $Y$.
+    Numerically null directions (relative Gram eigenvalue below $10^{-12}$) are dropped, so the
+    basis can have fewer than `num_eigenvalues + oversampling` columns, e.g. if that exceeds the
+    rank of $H$, and fewer than `num_eigenvalues` eigenpairs are then returned. (ii) hIPPYlib
+    offers power iterations on the sketch; this solver always uses a single pass.
 
     Attributes:
         oversampling (int): Number $p$ of sketch vectors beyond `num_eigenvalues`. Defaults to

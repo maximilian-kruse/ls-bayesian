@@ -107,3 +107,35 @@ def create_dense_low_rank_setup(seed: int) -> DenseLowRankSetup:
         posterior_covariance=np.linalg.inv(precision + hessian),
         posterior_precision=precision + hessian,
     )
+
+
+# --------------------------------------------------------------------------------------------------
+def create_wide_spectrum_setup(
+    seed: int, num_eigenvalues: int, decades: float
+) -> tuple[DenseReferenceCovariance, np.ndarray, np.ndarray]:
+    r"""Full-rank problem $Hv = \lambda Qv$ with prescribed eigenvalues.
+
+    The Hessian has rank `num_eigenvalues`, so that a sketch of at least that size spans its range
+    exactly and the randomized solvers are exact up to rounding. Its nonzero eigenvalues decay
+    geometrically from $1$ to $10^{-\text{decades}}$. With a random $Q$-orthonormal basis $V$,
+    $H = QV\Lambda V^TQ$ satisfies $Hv_i = \lambda_i Qv_i$ exactly.
+
+    Returns:
+        The reference covariance (of $Q$), the Hessian $H$ and the eigenvalues, descending.
+    """
+    rng = np.random.default_rng(seed)
+    factor = rng.standard_normal((PARAMETER_SIZE, PARAMETER_SIZE))
+    precision = factor @ factor.T / PARAMETER_SIZE + 0.1 * np.eye(PARAMETER_SIZE)
+    cholesky = np.linalg.cholesky(precision)
+    orthogonal, _ = np.linalg.qr(rng.standard_normal((PARAMETER_SIZE, PARAMETER_SIZE)))
+    basis = np.linalg.solve(cholesky.T, orthogonal)  # V^T Q V = I
+    eigenvalues = np.zeros(PARAMETER_SIZE)
+    eigenvalues[:num_eigenvalues] = 10.0 ** (
+        -decades * np.arange(num_eigenvalues) / (num_eigenvalues - 1)
+    )
+    hessian = precision @ basis @ np.diag(eigenvalues) @ basis.T @ precision
+    return (
+        DenseReferenceCovariance(np.linalg.inv(precision)),
+        0.5 * (hessian + hessian.T),
+        eigenvalues,
+    )
