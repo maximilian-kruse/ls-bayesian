@@ -10,6 +10,7 @@ from typing import override
 import numpy as np
 
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
+from ls_bayesian.mcmc.algorithms.mmala import LocalGaussian
 from ls_bayesian.mcmc.measures import DifferentiableTargetMeasure, GaussianMeasure, TargetMeasure
 from ls_bayesian.mcmc.model import MCMCModel
 from ls_bayesian.mcmc.storage import MCMCStorage
@@ -132,13 +133,16 @@ class DenseGaussianMeasure(GaussianMeasure):
         return self.covariance_factor.shape[1]
 
     @override
+    @override
     def apply_covariance_factorization(self, random_vector: np.ndarray) -> np.ndarray:
         return self.covariance_factor @ random_vector
 
     @override
+    @override
     def apply_covariance_operator(self, vector: np.ndarray) -> np.ndarray:
         return self.covariance_matrix @ vector
 
+    @override
     @override
     def apply_precision_operator(self, vector: np.ndarray) -> np.ndarray:
         return self.precision_matrix @ vector
@@ -343,3 +347,37 @@ PCN_NOTEBOOK = MCMC_TUTORIALS_DIR / "pcn.ipynb"
 MALA_NOTEBOOK = MCMC_TUTORIALS_DIR / "mala.ipynb"
 PMALA_NOTEBOOK = MCMC_TUTORIALS_DIR / "pmala.ipynb"
 NOTEBOOK_EXECUTION_TIMEOUT_SECONDS = 120
+
+
+# ==================================================================================================
+class DenseLocalGaussian(LocalGaussian):
+    """A dense `LocalGaussian` $\\mathcal N(0, K)$ with $K^{-1}$ given; the reference covariance is
+    needed for $\\log\\det(K^{-1}C)$."""
+
+    def __init__(self, precision: np.ndarray, reference_covariance: np.ndarray) -> None:
+        self._precision = precision
+        self._covariance = np.linalg.inv(precision)
+        self._factor = np.linalg.cholesky(self._covariance)
+        self._log_det = float(np.linalg.slogdet(precision @ reference_covariance)[1])
+
+    @property
+    @override
+    def random_vector_size(self) -> int:
+        return self._precision.shape[0]
+
+    @property
+    @override
+    def log_determinant_ratio(self) -> float:
+        return self._log_det
+
+    @override
+    def apply_covariance_operator(self, vector: np.ndarray) -> np.ndarray:
+        return self._covariance @ vector
+
+    @override
+    def apply_precision_operator(self, vector: np.ndarray) -> np.ndarray:
+        return self._precision @ vector
+
+    @override
+    def apply_covariance_factorization(self, random_vector: np.ndarray) -> np.ndarray:
+        return self._factor @ random_vector
