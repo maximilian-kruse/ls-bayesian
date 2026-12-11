@@ -101,6 +101,7 @@ class LowRankGaussian:
         self._rng = np.random.default_rng(seed)
         self._covariance_weights = eigenvalues / (1.0 + eigenvalues)
         self._factorization_weights = 1.0 - 1.0 / np.sqrt(1.0 + eigenvalues)
+        self._prior_weighted_eigenvectors: np.ndarray | None = None
 
     # ----------------------------------------------------------------------------------------------
     @property
@@ -154,6 +155,45 @@ class LowRankGaussian:
             self._eigenvalues * (self._eigenvectors.T @ precision_applied)
         )
         return precision_applied + self._reference.apply_precision_operator(correction)
+
+    # ----------------------------------------------------------------------------------------------
+    def compute_drift(
+        self,
+        state: np.ndarray[tuple[int], np.dtype[np.float64]],
+        gradient: np.ndarray[tuple[int], np.dtype[np.float64]],
+    ) -> tuple[
+        np.ndarray[tuple[int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]
+    ]:
+        r"""The drift $g = (I - \Gamma\Gamma_0^{-1})u - \Gamma\nabla\Phi$ of the Langevin dynamics
+        preconditioned with $\Gamma$, and $\Gamma_0^{-1}g$, relative to the reference $\Gamma_0$.
+
+        With $\Gamma = \Gamma_0 - VDV^T$ and $P = \Gamma_0^{-1}V$ (computed once):
+        $(I - \Gamma\Gamma_0^{-1})u = VDP^Tu$ and $\Gamma_0^{-1}\Gamma x = x - PDV^Tx$. The
+        reference precision is applied to no state or gradient, only to the columns of $V$.
+
+        Args:
+            state (np.ndarray): State $u - \bar m$ (shape `(parameter_size,)`).
+            gradient (np.ndarray): $\nabla\Phi$.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]: $g$ and $\Gamma_0^{-1}g$.
+        """
+        if self._prior_weighted_eigenvectors is None:
+            self._prior_weighted_eigenvectors = np.stack(
+                [
+                    self._reference.apply_precision_operator(self._eigenvectors[:, i])
+                    for i in range(self._eigenvectors.shape[1])
+                ],
+                axis=1,
+            )
+        weighted = self._prior_weighted_eigenvectors
+        state = np.asarray(state, dtype=np.float64)
+        gradient = np.asarray(gradient, dtype=np.float64)
+        deviation = self._covariance_weights * (weighted.T @ state)
+        gradient_coefficients = self._covariance_weights * (self._eigenvectors.T @ gradient)
+        drift = self._eigenvectors @ deviation - self.apply_covariance_operator(gradient)
+        precision_drift = weighted @ (deviation + gradient_coefficients) - gradient
+        return drift, precision_drift
 
     # ----------------------------------------------------------------------------------------------
     def apply_covariance_factorization(

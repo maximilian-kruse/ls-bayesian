@@ -15,6 +15,7 @@ import numpy as np
 from beartype.vale import Is
 
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
+from ls_bayesian.mcmc.centering import center_model
 from ls_bayesian.mcmc.measures import DifferentiableTargetMeasure
 from ls_bayesian.mcmc.model import MCMCModel
 
@@ -27,6 +28,7 @@ class LocalGaussian(ABC):
         apply_covariance_operator: $x\mapsto K(u)x$.
         apply_precision_operator: $x\mapsto K(u)^{-1}x$.
         apply_covariance_factorization: $r\mapsto Rr$ with $RR^T = K(u)$.
+        compute_drift: The drift $g$ of the preconditioned Langevin dynamics and $C^{-1}g$.
     """
 
     @property
@@ -58,6 +60,19 @@ class LocalGaussian(ABC):
     ) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
         """Map a standard normal vector to a sample of $\\mathcal N(0, K(u))$."""
 
+    @abstractmethod
+    def compute_drift(
+        self,
+        state: np.ndarray[tuple[int], np.dtype[np.float64]],
+        gradient: np.ndarray[tuple[int], np.dtype[np.float64]],
+    ) -> tuple[
+        np.ndarray[tuple[int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]
+    ]:
+        r"""$g = (I - K(u)C^{-1})u - K(u)\nabla\Phi$ and $C^{-1}g$, for the state $u$ this
+        Gaussian belongs to. Neither $C^{-1}u$ nor $C^{-1}K(u)\nabla\Phi$ is formed as a vector:
+        $K(u)$ is a perturbation of $C$, and both terms are evaluated from that structure (see
+        `GaussianMeasure.compute_drift`)."""
+
 
 # ==================================================================================================
 class StatePreconditioner(ABC):
@@ -73,6 +88,26 @@ class StatePreconditioner(ABC):
 
 
 # ==================================================================================================
+class ShiftedStatePreconditioner(StatePreconditioner):
+    r"""A `StatePreconditioner` $u \mapsto K(u)$ for the centred state $w = u - \bar m$:
+    $w \mapsto K(w + \bar m)$."""
+
+    # ----------------------------------------------------------------------------------------------
+    def __init__(
+        self,
+        preconditioner: StatePreconditioner,
+        shift: np.ndarray[tuple[int], np.dtype[np.float64]],
+    ) -> None:
+        self._preconditioner = preconditioner
+        self._shift = shift
+
+    # ----------------------------------------------------------------------------------------------
+    @override
+    def at(self, state: np.ndarray[tuple[int], np.dtype[np.float64]]) -> LocalGaussian:
+        return self._preconditioner.at(state + self._shift)
+
+
+# ==================================================================================================
 @dataclass(frozen=True)
 class _MMALAStateCache:
     r"""Quantities at a cached state.
@@ -80,12 +115,13 @@ class _MMALAStateCache:
     Attributes:
         potential (float): $\Phi(u)$.
         local (LocalGaussian): $K(u)$.
-        preconditioned_score (np.ndarray): $K(u)s(u)$, $s(u) = \nabla\Phi(u) + C^{-1}u$.
+        drift (np.ndarray): $g(u) = u - K(u)s(u)$, $s(u) = \nabla\Phi(u) + C^{-1}u$, computed
+            without forming $C^{-1}u$.
     """
 
     potential: float
     local: LocalGaussian
-    preconditioned_score: np.ndarray[tuple[int], np.dtype[np.float64]]
+    drift: np.ndarray[tuple[int], np.dtype[np.float64]]
 
 
 # ==================================================================================================
@@ -125,7 +161,8 @@ class MMALAAlgorithm(MCMCAlgorithm):
         r"""Initialize the algorithm.
 
         Args:
-            model (MCMCModel): Differentiable target $\Phi$ and the centered reference $\mu_0$;
+            model (MCMCModel): Differentiable target $\Phi$ and the reference $\mu_0$ (centered
+                internally);
                 `approximation` is not read.
             step_width (Real): Step size $\delta > 0$.
             preconditioner (StatePreconditioner): The map $u\mapsto K(u)$.
@@ -137,10 +174,13 @@ class MMALAAlgorithm(MCMCAlgorithm):
             raise ValueError(
                 "MMALAAlgorithm requires model.target to be a DifferentiableTargetMeasure."
             )
-        super().__init__(step_width)
+        model, shift = center_model(model)
+        super().__init__(step_width, shift)
         self._target_model = model.target
         self._reference_measure = model.reference
-        self._preconditioner = preconditioner
+        self._preconditioner = (
+            preconditioner if shift is None else ShiftedStatePreconditioner(preconditioner, shift)
+        )
         self._current_cache: _MMALAStateCache | None = None
         self._pending_proposal_cache: _MMALAStateCache | None = None
 
@@ -159,9 +199,7 @@ class MMALAAlgorithm(MCMCAlgorithm):
         )
         return (
             state
-            - (2 * self._step_width)
-            / (2 + self._step_width)
-            * self._current_cache.preconditioned_score
+            - (2 * self._step_width) / (2 + self._step_width) * (state - self._current_cache.drift)
             + np.sqrt(8 * self._step_width) / (2 + self._step_width) * random_increment
         )
 
@@ -198,15 +236,12 @@ class MMALAAlgorithm(MCMCAlgorithm):
     def _evaluate_state_and_cache(
         self, state: np.ndarray[tuple[int], np.dtype[np.float64]]
     ) -> _MMALAStateCache:
-        r"""Evaluate $\Phi(u)$, $K(u)$ and $K(u)s(u)$ at `state`."""
-        score = self._target_model.evaluate_gradient(
-            state
-        ) + self._reference_measure.apply_precision_operator(state)
+        r"""Evaluate $\Phi(u)$, $K(u)$ and $g(u)$ at `state`."""
+        gradient = self._target_model.evaluate_gradient(state)
         local = self._preconditioner.at(state)
+        drift, _ = local.compute_drift(state, gradient)
         return _MMALAStateCache(
-            potential=self._target_model.evaluate_potential(state),
-            local=local,
-            preconditioned_score=local.apply_covariance_operator(score),
+            potential=self._target_model.evaluate_potential(state), local=local, drift=drift
         )
 
     # ----------------------------------------------------------------------------------------------
@@ -219,7 +254,7 @@ class MMALAAlgorithm(MCMCAlgorithm):
         r"""$\varrho(u,v) = \Phi(u) + \frac12\langle\sqrt{\delta/2}\,g(u) - w, K(u)^{-1}(\cdots)
         \rangle - \frac12\langle w, C^{-1}w\rangle$ with $g(u) = u - K(u)s(u)$,
         $w = (v - \rho u)/\sqrt{1-\rho^2}$."""
-        g = state - state_cache.preconditioned_score
+        g = state_cache.drift
         rho = (2 - self._step_width) / (2 + self._step_width)
         sqrt_one_minus_rho_squared = np.sqrt(8 * self._step_width) / (2 + self._step_width)
         innovation = (other_state - rho * state) / sqrt_one_minus_rho_squared

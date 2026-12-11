@@ -27,14 +27,23 @@ class MCMCAlgorithm(ABC):
     """
 
     # ----------------------------------------------------------------------------------------------
-    def __init__(self, step_width: Annotated[Real, Is[lambda x: x > 0]]) -> None:
+    def __init__(
+        self,
+        step_width: Annotated[Real, Is[lambda x: x > 0]],
+        state_shift: np.ndarray[tuple[int], np.dtype[np.float64]] | None = None,
+    ) -> None:
         r"""Initialize the algorithm.
 
         Args:
             step_width (Real): Proposal step size $\delta > 0$; the precise admissible range and
                 interpretation depend on the concrete algorithm.
+            state_shift (np.ndarray | None, optional): The mean $\bar m$ of the reference measure
+                of an algorithm that works on the centred state $w = u - \bar m$ (see
+                `ls_bayesian.mcmc.centering`). The chain then holds $u$, and the hooks of the
+                subclass see $w$. Defaults to `None`: the hooks see the state of the chain.
         """
         self._step_width = step_width
+        self._state_shift = state_shift
 
     # ----------------------------------------------------------------------------------------------
     def compute_step(
@@ -52,12 +61,14 @@ class MCMCAlgorithm(ABC):
             tuple[np.ndarray[tuple[int], np.dtype[np.float64]], bool]: New state (the proposal if
                 accepted, `current_state` otherwise) and whether the proposal was accepted.
         """
-        proposal = self._create_proposal(current_state, rng)
-        acceptance_probability = self._evaluate_acceptance_probability(current_state, proposal)
+        state = current_state if self._state_shift is None else current_state - self._state_shift
+        proposal = self._create_proposal(state, rng)
+        acceptance_probability = self._evaluate_acceptance_probability(state, proposal)
         accepted = bool(rng.uniform() < acceptance_probability)
-        new_state = proposal if accepted else current_state
         self._update_cache(accepted)
-        return new_state, accepted
+        if not accepted:
+            return current_state, False
+        return (proposal if self._state_shift is None else proposal + self._state_shift), True
 
     # ----------------------------------------------------------------------------------------------
     @abstractmethod

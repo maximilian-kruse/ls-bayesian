@@ -88,7 +88,12 @@ def test_collapses_to_pmala_for_a_constant_preconditioner() -> None:
     dim = helpers.STATE_DIM
     setup = helpers.create_quadratic_gaussian_setup(seed=70)
     covariance = helpers.random_spd_matrix(np.random.default_rng(71), dim)
-    fixed = helpers.DenseGaussianMeasure(np.zeros(dim), covariance, seed=72)
+    fixed = helpers.DenseGaussianMeasure(
+        np.zeros(dim),
+        covariance,
+        seed=72,
+        reference_covariance=setup.reference.covariance_matrix,
+    )
     local = helpers.DenseLocalGaussian(np.linalg.inv(covariance), setup.reference.covariance_matrix)
     step_width = 0.31
     pmala = PMALAAlgorithm(setup.to_model(fixed), step_width)

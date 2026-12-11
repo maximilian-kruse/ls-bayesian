@@ -14,6 +14,7 @@ import numpy as np
 from beartype.vale import Is
 
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
+from ls_bayesian.mcmc.centering import center_model
 from ls_bayesian.mcmc.measures import DifferentiableTargetMeasure
 from ls_bayesian.mcmc.model import MCMCModel
 
@@ -26,15 +27,12 @@ class _PMALAStateCache:
 
     Attributes:
         potential (float): $\Phi(u)$ at the cached state.
-        score (np.ndarray[tuple[int], np.dtype[np.float64]]): $s(u) = \nabla\Phi(u) + C^{-1}u$ at
-            the cached state.
-        preconditioned_score (np.ndarray[tuple[int], np.dtype[np.float64]]): $\overline K s(u)$
-            at the cached state.
+        drift (np.ndarray[tuple[int], np.dtype[np.float64]]): $g(u) = u - \overline K s(u)$ with
+            $s(u) = \nabla\Phi(u) + C^{-1}u$, computed without forming $C^{-1}u$.
     """
 
     potential: float
-    score: np.ndarray[tuple[int], np.dtype[np.float64]]
-    preconditioned_score: np.ndarray[tuple[int], np.dtype[np.float64]]
+    drift: np.ndarray[tuple[int], np.dtype[np.float64]]
 
 
 # ==================================================================================================
@@ -44,7 +42,9 @@ class PMALAAlgorithm(MCMCAlgorithm):
     Implements the state-independent special case of $\infty$-mMALA (Beskos, Girolami, Lan,
     Farrell, Stuart, 2017, Sec. 3.2-3.3, Algorithm 3.7): the general method there preconditions
     Langevin dynamics with a location-specific Gaussian $K(u)$ while keeping the target's
-    potential $\Phi$ relative to the true, centered reference measure $\mu_0 = \mathcal N(0, C)$.
+    potential $\Phi$ relative to the true reference measure $\mu_0 = \mathcal N(\bar m, C)$; a mean
+    $\bar m \neq 0$ is handled by working on the centered state $u - \bar m$ (see
+    `ls_bayesian.mcmc.centering`).
     Fixing $K(u) \equiv \overline K$ (e.g. a Laplace approximation computed once at the MAP,
     rather than re-linearized at every state) makes the Carleman-Fredholm determinant that
     otherwise appears in the acceptance probability (their Theorem 3.5) state-independent, so it
@@ -121,7 +121,8 @@ class PMALAAlgorithm(MCMCAlgorithm):
             raise ValueError(
                 "PMALAAlgorithm requires model.target to be a DifferentiableTargetMeasure."
             )
-        super().__init__(step_width)
+        model, shift = center_model(model)
+        super().__init__(step_width, shift)
         self._target_model = model.target
         self._reference_measure = model.reference
         self._preconditioner = model.approximation
@@ -141,9 +142,7 @@ class PMALAAlgorithm(MCMCAlgorithm):
         random_increment = self._preconditioner.apply_covariance_factorization(random_increment)
         proposal = (
             state
-            - (2 * self._step_width)
-            / (2 + self._step_width)
-            * self._current_cache.preconditioned_score
+            - (2 * self._step_width) / (2 + self._step_width) * (state - self._current_cache.drift)
             + np.sqrt(8 * self._step_width) / (2 + self._step_width) * random_increment
         )
         return proposal
@@ -179,16 +178,11 @@ class PMALAAlgorithm(MCMCAlgorithm):
     def _evaluate_state_and_cache(
         self, state: np.ndarray[tuple[int], np.dtype[np.float64]]
     ) -> _PMALAStateCache:
-        r"""Evaluate $\Phi(u)$, $s(u) = \nabla\Phi(u) + C^{-1}u$, and $\overline K s(u)$ at
+        r"""Evaluate $\Phi(u)$ and the drift $g(u)$ at
         `state`."""
         gradient = self._target_model.evaluate_gradient(state)
-        precision_weighted_state = self._reference_measure.apply_precision_operator(state)
-        score = gradient + precision_weighted_state
-        return _PMALAStateCache(
-            potential=self._target_model.evaluate_potential(state),
-            score=score,
-            preconditioned_score=self._preconditioner.apply_covariance_operator(score),
-        )
+        drift, _ = self._preconditioner.compute_drift(state, gradient)
+        return _PMALAStateCache(potential=self._target_model.evaluate_potential(state), drift=drift)
 
     # ----------------------------------------------------------------------------------------------
     def _evaluate_log_transition_potential(
@@ -200,7 +194,7 @@ class PMALAAlgorithm(MCMCAlgorithm):
         r"""Evaluate $\varrho(u,v) = \Phi(u) + \frac{1}{2}\langle \sqrt{\delta/2}\, g(u) - w,
         \overline K^{-1}(\sqrt{\delta/2}\, g(u) - w)\rangle - \frac{1}{2}\langle w, C^{-1}
         w\rangle$, with `state` playing the role of $u$ and `other_state` of $v$."""
-        g = state - state_cache.preconditioned_score
+        g = state_cache.drift
         rho = (2 - self._step_width) / (2 + self._step_width)
         sqrt_one_minus_rho_squared = np.sqrt(8 * self._step_width) / (2 + self._step_width)
         innovation = (other_state - rho * state) / sqrt_one_minus_rho_squared

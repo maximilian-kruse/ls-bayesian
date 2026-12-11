@@ -24,7 +24,9 @@ def test_acceptance_probability_matches_exact_density_ratio_with_mismatched_prec
     covariance = helpers.random_spd_matrix(rng, dim)
     precision = np.linalg.inv(covariance)
     preconditioner_covariance = helpers.random_spd_matrix(rng, dim)
-    preconditioner = helpers.DenseGaussianMeasure(np.zeros(dim), preconditioner_covariance, seed=21)
+    preconditioner = helpers.DenseGaussianMeasure(
+        np.zeros(dim), preconditioner_covariance, seed=21, reference_covariance=covariance
+    )
     reference = helpers.DenseGaussianMeasure(np.zeros(dim), covariance, seed=22)
     hessian = helpers.random_spd_matrix(rng, dim)
     minimizer = rng.standard_normal(dim)

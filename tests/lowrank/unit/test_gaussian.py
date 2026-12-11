@@ -212,3 +212,24 @@ def test_non_positive_number_of_probes_raises(dense_setup: helpers.DenseLowRankS
 
     with pytest.raises(ValueError, match="probes"):
         gaussian.compute_pointwise_variance(num_probes=0)
+
+
+# ==================================================================================================
+def test_drift_matches_the_raw_formula_and_its_reference_precision_image(
+    dense_setup: helpers.DenseLowRankSetup,
+) -> None:
+    """$g = u - \\Gamma(\\nabla\\Phi + \\Gamma_0^{-1}u)$ and $\\Gamma_0^{-1}g$ from the low-rank
+    structure equal the dense raw formula."""
+    rank = 3
+    eigenpairs, covariance, _ = _truncated_formulas(dense_setup, rank)
+    gaussian = LowRankGaussian(dense_setup.reference, eigenpairs)
+    rng = np.random.default_rng(5)
+    state = rng.standard_normal(helpers.PARAMETER_SIZE)
+    gradient = rng.standard_normal(helpers.PARAMETER_SIZE)
+    precision = dense_setup.reference.precision_matrix
+
+    drift, precision_drift = gaussian.compute_drift(state, gradient)
+
+    expected = state - covariance @ (gradient + precision @ state)
+    np.testing.assert_allclose(drift, expected, atol=1e-10)
+    np.testing.assert_allclose(precision_drift, precision @ expected, atol=1e-10)

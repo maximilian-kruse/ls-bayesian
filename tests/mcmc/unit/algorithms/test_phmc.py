@@ -37,9 +37,13 @@ def _nonlinear_model(seed: int) -> tuple[MCMCModel, helpers.DenseGaussianMeasure
     """A log-cosh target, a dense reference and a dense preconditioner that differs from it."""
     dim = helpers.STATE_DIM
     rng = np.random.default_rng(seed)
-    reference = helpers.DenseGaussianMeasure(np.zeros(dim), helpers.random_spd_matrix(rng, dim), 1)
+    reference_covariance = helpers.random_spd_matrix(rng, dim)
+    reference = helpers.DenseGaussianMeasure(np.zeros(dim), reference_covariance, 1)
     preconditioner = helpers.DenseGaussianMeasure(
-        np.zeros(dim), 0.3 * helpers.random_spd_matrix(rng, dim), 2
+        np.zeros(dim),
+        0.3 * helpers.random_spd_matrix(rng, dim),
+        2,
+        reference_covariance=reference_covariance,
     )
     target = _LogCoshTarget(rng.standard_normal((3, dim)), rng.standard_normal(3))
     model = MCMCModel(target=target, reference=reference, approximation=preconditioner)
@@ -69,7 +73,9 @@ def test_energy_error_matches_exact_density_ratio_for_one_step() -> None:
     covariance = helpers.random_spd_matrix(rng, dim)
     precision = np.linalg.inv(covariance)
     preconditioner_covariance = helpers.random_spd_matrix(rng, dim)
-    preconditioner = helpers.DenseGaussianMeasure(np.zeros(dim), preconditioner_covariance, 61)
+    preconditioner = helpers.DenseGaussianMeasure(
+        np.zeros(dim), preconditioner_covariance, 61, reference_covariance=covariance
+    )
     reference = helpers.DenseGaussianMeasure(np.zeros(dim), covariance, 62)
     hessian = helpers.random_spd_matrix(rng, dim)
     minimizer = rng.standard_normal(dim)
@@ -139,7 +145,9 @@ def test_energy_is_conserved_when_preconditioner_is_the_target_covariance() -> N
     hessian = helpers.random_spd_matrix(rng, dim)
     posterior_covariance = np.linalg.inv(hessian + np.linalg.inv(covariance))
     reference = helpers.DenseGaussianMeasure(np.zeros(dim), covariance, 81)
-    preconditioner = helpers.DenseGaussianMeasure(np.zeros(dim), posterior_covariance, 82)
+    preconditioner = helpers.DenseGaussianMeasure(
+        np.zeros(dim), posterior_covariance, 82, reference_covariance=covariance
+    )
     target = helpers.QuadraticTargetMeasure(hessian, np.zeros(dim))
     model = MCMCModel(target=target, reference=reference, approximation=preconditioner)
     algorithm = PHMCAlgorithm(model, 0.9, num_steps=5)

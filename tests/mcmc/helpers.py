@@ -115,7 +115,11 @@ class DenseGaussianMeasure(GaussianMeasure):
         mean_vector: np.ndarray,
         covariance_matrix: np.ndarray,
         seed: int,
+        reference_covariance: np.ndarray | None = None,
     ) -> None:
+        self.reference_precision = np.linalg.inv(
+            covariance_matrix if reference_covariance is None else reference_covariance
+        )
         self.mean_vector = mean_vector
         self.covariance_matrix = covariance_matrix
         self.precision_matrix = np.linalg.inv(covariance_matrix)
@@ -146,6 +150,15 @@ class DenseGaussianMeasure(GaussianMeasure):
     @override
     def apply_precision_operator(self, vector: np.ndarray) -> np.ndarray:
         return self.precision_matrix @ vector
+
+    @override
+    def compute_drift(
+        self, state: np.ndarray, gradient: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Dense $g = (I - KC^{-1})u - K\\nabla\\Phi$ and $C^{-1}g$; $C = K$ unless a
+        `reference_covariance` is given."""
+        drift = state - self.covariance_matrix @ (self.reference_precision @ state + gradient)
+        return drift, self.reference_precision @ drift
 
     def generate_random_increment(self) -> np.ndarray:
         """Draw one i.i.d. standard normal vector of `random_vector_size`, from this instance's
@@ -359,6 +372,7 @@ class DenseLocalGaussian(LocalGaussian):
         self._covariance = np.linalg.inv(precision)
         self._factor = np.linalg.cholesky(self._covariance)
         self._log_det = float(np.linalg.slogdet(precision @ reference_covariance)[1])
+        self._reference_precision = np.linalg.inv(reference_covariance)
 
     @property
     @override
@@ -381,3 +395,10 @@ class DenseLocalGaussian(LocalGaussian):
     @override
     def apply_covariance_factorization(self, random_vector: np.ndarray) -> np.ndarray:
         return self._factor @ random_vector
+
+    @override
+    def compute_drift(
+        self, state: np.ndarray, gradient: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        drift = state - self._covariance @ (self._reference_precision @ state + gradient)
+        return drift, self._reference_precision @ drift

@@ -13,6 +13,7 @@ import numpy as np
 from beartype.vale import Is
 
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
+from ls_bayesian.mcmc.centering import center_model
 from ls_bayesian.mcmc.measures import DifferentiableTargetMeasure
 from ls_bayesian.mcmc.model import MCMCModel
 
@@ -26,7 +27,8 @@ class _PHMCStateCache:
 
     Attributes:
         potential (float): $\Phi(u)$.
-        drift (np.ndarray): $g(u) = u - \overline K s(u)$ with $s(u) = \nabla\Phi(u) + C^{-1}u$.
+        drift (np.ndarray): $g(u) = u - \overline K s(u)$ with $s(u) = \nabla\Phi(u) + C^{-1}u$,
+            evaluated without forming $C^{-1}u$.
         reference_precision_drift (np.ndarray): $C^{-1}g(u)$.
         drift_norm_squared (float): $\langle g(u), C^{-1}g(u)\rangle$.
     """
@@ -101,9 +103,10 @@ class PHMCAlgorithm(MCMCAlgorithm):
     resonances of the trajectory length with the period $2\pi$ of the rotation. The forward and
     the reverse trajectory use the same angle, so the acceptance probability is unchanged.
 
-    The prior mean is not read: as for PMALA, the target is stated relative to the centered
-    reference. A trajectory takes `num_steps` evaluations of the gradient (the current state is
-    cached from the previous step). Inner products are the ordinary Euclidean dot product of the
+    As for PMALA, a reference with a nonzero mean $\bar m$ is handled by working on the centered
+    state $u - \bar m$ (see `ls_bayesian.mcmc.centering`); `integrate` takes centered positions.
+    A trajectory takes `num_steps` evaluations of the gradient (the current state is cached from the
+    previous step). Inner products are the ordinary Euclidean dot product of the
     coefficient vectors, as in
     [`MALAAlgorithm`][ls_bayesian.mcmc.algorithms.mala.MALAAlgorithm].
 
@@ -160,7 +163,8 @@ class PHMCAlgorithm(MCMCAlgorithm):
                 f"The largest step angle (1 + jitter) * step_width = {(1 + jitter) * step_width} "
                 "must be below pi."
             )
-        super().__init__(step_width)
+        model, shift = center_model(model)
+        super().__init__(step_width, shift)
         self._target_model = model.target
         self._reference_measure = model.reference
         self._preconditioner = model.approximation
@@ -245,9 +249,7 @@ class PHMCAlgorithm(MCMCAlgorithm):
         r"""Evaluate $\Phi(u)$, $g(u) = u - \overline K s(u)$ and $C^{-1}g(u)$ at `state`."""
         self.num_gradient_evaluations += 1
         gradient = self._target_model.evaluate_gradient(state)
-        score = gradient + self._reference_measure.apply_precision_operator(state)
-        drift = state - self._preconditioner.apply_covariance_operator(score)
-        reference_precision_drift = self._reference_measure.apply_precision_operator(drift)
+        drift, reference_precision_drift = self._preconditioner.compute_drift(state, gradient)
         return _PHMCStateCache(
             potential=self._target_model.evaluate_potential(state),
             drift=drift,

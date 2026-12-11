@@ -114,6 +114,7 @@ class GaussianMeasure(ABC):
         apply_covariance_factorization: Apply the covariance factorization $\widehat{C}$.
         apply_covariance_operator: Apply the covariance operator $C$.
         apply_precision_operator: Apply the precision operator $C^{-1}$.
+        compute_drift: The drift of the Langevin dynamics preconditioned with this covariance.
         evaluate_cost: Evaluate this measure's own potential $\frac{1}{2}(u-\bar u)^T C^{-1}(u-\bar
             u)$, up to an additive constant.
 
@@ -180,6 +181,38 @@ class GaussianMeasure(ABC):
         Returns:
             np.ndarray[tuple[int], np.dtype[np.float64]]: Result, same shape as `mean`.
         """
+
+    # ----------------------------------------------------------------------------------------------
+    def compute_drift(
+        self,
+        state: np.ndarray[tuple[int], np.dtype[np.float64]],
+        gradient: np.ndarray[tuple[int], np.dtype[np.float64]],
+    ) -> tuple[
+        np.ndarray[tuple[int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]
+    ]:
+        r"""The drift $g = u - K(\nabla\Phi + C^{-1}u) = (I - KC^{-1})u - K\nabla\Phi$ of the
+        Langevin dynamics preconditioned with this measure's covariance $K$, and $C^{-1}g$, with
+        $C$ the covariance of the reference measure.
+
+        $C^{-1}u$ and $C^{-1}K\nabla\Phi$ are never formed as vectors: $u$ is rough, $C^{-1}u$ is
+        not defined in infinite dimensions and amplifies noise. An implementation writes $K$ as a
+        perturbation of $C$ and evaluates $(I - KC^{-1})u$ and $C^{-1}K$ from that structure (for a
+        low-rank perturbation, with the Cameron-Martin vectors $C^{-1}V$).
+
+        Args:
+            state (np.ndarray): State $u$ (centered at the mean of the reference).
+            gradient (np.ndarray): $\nabla\Phi(u)$.
+
+        Returns:
+            tuple[np.ndarray, np.ndarray]: $g$ and $C^{-1}g$.
+
+        Raises:
+            NotImplementedError: If this measure does not know its reference measure.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} cannot compute the drift: it does not know the covariance of "
+            "the reference measure it perturbs."
+        )
 
     # ----------------------------------------------------------------------------------------------
     def evaluate_cost(self, state: np.ndarray[tuple[int], np.dtype[np.float64]]) -> float:
