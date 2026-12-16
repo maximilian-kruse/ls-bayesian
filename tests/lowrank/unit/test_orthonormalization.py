@@ -14,12 +14,10 @@ from tests.lowrank import helpers
 pytestmark = pytest.mark.unit
 
 ORTHONORMALIZERS = [GramMatrixOrthonormalizer(), ModifiedGramSchmidtOrthonormalizer()]
-ORTHONORMALITY_TOLERANCE = 1e-12
-SPAN_TOLERANCE = 1e-10
-
-
-def _precision_matrix(dense_setup: helpers.DenseLowRankSetup) -> np.ndarray:
-    return dense_setup.reference.precision_matrix
+# Orthonormality of a basis built from n-term inner products is accurate to about n * eps. The
+# span is recovered with the precision Q, so its error is larger by kappa(Q) (about 41 here).
+ORTHONORMALITY_TOLERANCE = helpers.PARAMETER_SIZE * helpers.UNIT_ROUNDOFF
+SPAN_TOLERANCE = 41 * ORTHONORMALITY_TOLERANCE
 
 
 # ==================================================================================================
@@ -27,7 +25,7 @@ def _precision_matrix(dense_setup: helpers.DenseLowRankSetup) -> np.ndarray:
 def test_basis_is_orthonormal_in_the_precision_inner_product_and_spans_the_vectors(
     dense_setup: helpers.DenseLowRankSetup, orthonormalizer: PrecisionOrthonormalizer
 ) -> None:
-    precision = _precision_matrix(dense_setup)
+    precision = dense_setup.reference.precision_matrix
     vectors = np.random.default_rng(0).standard_normal((helpers.PARAMETER_SIZE, 4))
 
     basis = orthonormalizer.orthonormalize(vectors, dense_setup.reference.apply_precision_operator)
@@ -44,7 +42,7 @@ def test_basis_is_orthonormal_in_the_precision_inner_product_and_spans_the_vecto
 def test_numerically_dependent_columns_are_dropped(
     dense_setup: helpers.DenseLowRankSetup, orthonormalizer: PrecisionOrthonormalizer
 ) -> None:
-    precision = _precision_matrix(dense_setup)
+    precision = dense_setup.reference.precision_matrix
     independent = np.random.default_rng(1).standard_normal((helpers.PARAMETER_SIZE, 3))
     vectors = np.column_stack(
         [independent, independent @ [1.0, -2.0, 0.5], independent[:, 0] * 3.0]

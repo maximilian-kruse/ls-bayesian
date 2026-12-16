@@ -5,8 +5,7 @@ current `ls_bayesian` API. The checks below compare the notebook's low-rank resu
 dense posterior it computes itself, so no recorded reference values are needed.
 """
 
-from pathlib import Path
-
+import numpy as np
 import pytest
 
 from tests import notebook_helpers
@@ -33,22 +32,37 @@ RESULT_EXPRESSIONS = {
     ),
     "sample_variance_error": "float(sample_variance_error)",
     "full_rank_variance_error": "float(variance_errors[-1])",
+    "largest_eigenvalue": "float(dense_eigenvalues[0])",
+    "sum_of_inverse_shifted_eigenvalues": (
+        "float(np.sum(1.0 / (1.0 + dense_eigenvalues[:NUM_EIGENVALUES])))"
+    ),
 }
 
 
 # ==================================================================================================
-def test_lowrank_notebook_matches_dense_posterior(notebook_path: Path = NOTEBOOK_PATH) -> None:
+def test_lowrank_notebook_matches_dense_posterior() -> None:
     values = notebook_helpers.execute_notebook_and_extract_values(
-        notebook_path, RESULT_EXPRESSIONS, timeout_seconds=NOTEBOOK_TIMEOUT_SECONDS
+        NOTEBOOK_PATH, RESULT_EXPRESSIONS, timeout_seconds=NOTEBOOK_TIMEOUT_SECONDS
     )
 
     # The rank equals the number of observations, so the approximation is exact up to the
-    # accuracy of the eigensolvers.
+    # accuracy of the eigensolvers. The smallest of the 20 eigenvalues is about 1e-9 times the
+    # largest, so it is only accurate to eps * lambda_1 / lambda_20, which is 5.6e-8 (the measured
+    # error of both solvers). The MAP point and the variances inherit this accuracy. The bound of
+    # 1e-6 is a factor of 18 above it.
     assert values["lanczos_eigenvalue_error"] < 1e-6
     assert values["double_pass_eigenvalue_error"] < 1e-6
     assert values["map_error"] < 1e-6
     assert values["variance_error"] < 1e-6
     assert values["full_rank_variance_error"] < 1e-6
-    assert values["log_determinant_error"] < 1e-6
+    # The log-determinant ratio is a sum of log(1 + lambda_i), whose derivative 1 / (1 + lambda_i)
+    # weights the absolute eigenvalue errors, of the order of eps * lambda_1.
+    log_determinant_tolerance = (
+        100.0
+        * np.finfo(np.float64).eps
+        * values["largest_eigenvalue"]
+        * values["sum_of_inverse_shifted_eigenvalues"]
+    )
+    assert values["log_determinant_error"] < log_determinant_tolerance
     # Five Monte Carlo standard errors of a sample variance from 2000 samples, over 200 nodes.
     assert values["sample_variance_error"] < 5 * (2 / 2000) ** 0.5

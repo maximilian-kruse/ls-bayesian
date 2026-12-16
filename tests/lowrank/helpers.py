@@ -10,12 +10,22 @@ from typing import override
 import numpy as np
 import scipy.linalg
 
-from ls_bayesian.lowrank.eigensolvers import GeneralizedEigenpairs
+from ls_bayesian.lowrank.eigensolvers import GeneralizedEigenpairs, GeneralizedEigensolver
 from ls_bayesian.lowrank.interfaces import ReferenceCovariance
 
 PARAMETER_SIZE = 30
 HESSIAN_RANK = 6
 NUM_OBSERVATIONS = HESSIAN_RANK
+
+# Tolerances are derived from the unit roundoff, see the comments in the tests. The dense formulas
+# are checked against their references within the textbook forward-error bound kappa * eps of an
+# inverse with condition number kappa. The eigensolvers are iterative or randomized, so their
+# rounding errors may grow beyond that bound by a factor of the order of the problem size; the
+# factor 100 covers the dimensions of these tests (30 to 200, i.e. a few multiples of n * eps),
+# and was checked against the errors measured when it was chosen, which are at least a factor of
+# 2 below the bounds.
+UNIT_ROUNDOFF = float(np.finfo(np.float64).eps)
+SOLVER_ROUNDING_GROWTH_FACTOR = 100.0
 
 
 # ==================================================================================================
@@ -47,6 +57,13 @@ class DenseReferenceCovariance(ReferenceCovariance):
 
 
 # ==================================================================================================
+def _random_precision(rng: np.random.Generator) -> np.ndarray:
+    """Random symmetric positive definite precision matrix of size `PARAMETER_SIZE`."""
+    factor = rng.standard_normal((PARAMETER_SIZE, PARAMETER_SIZE))
+    return factor @ factor.T / PARAMETER_SIZE + 0.1 * np.eye(PARAMETER_SIZE)
+
+
+# ==================================================================================================
 @dataclass(frozen=True)
 class DenseLowRankSetup:
     r"""Dense Gauss-Newton problem $H = J^TO^TPOJ$ of rank `HESSIAN_RANK` with SPD reference
@@ -72,6 +89,12 @@ class DenseLowRankSetup:
     def exact_eigenpairs(self) -> GeneralizedEigenpairs:
         return GeneralizedEigenpairs(self.eigenvalues, self.eigenvectors)
 
+    @property
+    def posterior_condition_number(self) -> float:
+        r"""Condition number $\kappa(Q + H)$ of the posterior precision, which is that of the
+        posterior covariance."""
+        return float(np.linalg.cond(self.posterior_precision))
+
     def apply_hessian(self, vector: np.ndarray) -> np.ndarray:
         return self.hessian @ vector
 
@@ -79,8 +102,7 @@ class DenseLowRankSetup:
 # --------------------------------------------------------------------------------------------------
 def create_dense_low_rank_setup(seed: int) -> DenseLowRankSetup:
     rng = np.random.default_rng(seed)
-    factor = rng.standard_normal((PARAMETER_SIZE, PARAMETER_SIZE))
-    precision = factor @ factor.T / PARAMETER_SIZE + 0.1 * np.eye(PARAMETER_SIZE)
+    precision = _random_precision(rng)
     jacobian = rng.standard_normal((NUM_OBSERVATIONS, PARAMETER_SIZE))
     noise_precision = np.diag(rng.uniform(1.0, 5.0, NUM_OBSERVATIONS))
     hessian = jacobian.T @ noise_precision @ jacobian
@@ -98,6 +120,27 @@ def create_dense_low_rank_setup(seed: int) -> DenseLowRankSetup:
 
 
 # --------------------------------------------------------------------------------------------------
+def solve_dense(
+    setup: DenseLowRankSetup,
+    solver: GeneralizedEigensolver,
+    num_eigenvalues: int,
+    minimum_eigenvalue: float | None = None,
+) -> GeneralizedEigenpairs:
+    r"""Solve the generalized eigenproblem of `setup`, and discard the eigenpairs with
+    $\lambda \le$ `minimum_eigenvalue` if it is given."""
+    eigenpairs = solver.solve(
+        setup.apply_hessian,
+        setup.reference.apply_precision_operator,
+        setup.reference.apply_covariance_operator,
+        PARAMETER_SIZE,
+        num_eigenvalues,
+    )
+    if minimum_eigenvalue is None:
+        return eigenpairs
+    return eigenpairs.retain_eigenvalues_above(minimum_eigenvalue)
+
+
+# --------------------------------------------------------------------------------------------------
 def create_wide_spectrum_setup(
     seed: int, num_eigenvalues: int, decades: float
 ) -> tuple[DenseReferenceCovariance, np.ndarray, np.ndarray]:
@@ -112,8 +155,7 @@ def create_wide_spectrum_setup(
         The reference covariance (of $Q$), the Hessian $H$ and the eigenvalues, descending.
     """
     rng = np.random.default_rng(seed)
-    factor = rng.standard_normal((PARAMETER_SIZE, PARAMETER_SIZE))
-    precision = factor @ factor.T / PARAMETER_SIZE + 0.1 * np.eye(PARAMETER_SIZE)
+    precision = _random_precision(rng)
     cholesky = np.linalg.cholesky(precision)
     orthogonal, _ = np.linalg.qr(rng.standard_normal((PARAMETER_SIZE, PARAMETER_SIZE)))
     basis = np.linalg.solve(cholesky.T, orthogonal)  # V^T Q V = I

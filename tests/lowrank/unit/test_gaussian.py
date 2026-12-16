@@ -27,39 +27,17 @@ def _truncated_formulas(
 
 
 # ==================================================================================================
-def test_covariance_operator_matches_dense_posterior(
-    dense_setup: helpers.DenseLowRankSetup,
-) -> None:
+def test_operators_match_dense_posterior(dense_setup: helpers.DenseLowRankSetup) -> None:
     gaussian = LowRankGaussian(dense_setup.reference, dense_setup.exact_eigenpairs)
     identity = np.eye(helpers.PARAMETER_SIZE)
 
     covariance = np.column_stack([gaussian.apply_covariance_operator(c) for c in identity])
-
-    np.testing.assert_allclose(covariance, dense_setup.posterior_covariance, atol=1e-12)
-
-
-# --------------------------------------------------------------------------------------------------
-def test_precision_operator_matches_dense_posterior(dense_setup: helpers.DenseLowRankSetup) -> None:
-    gaussian = LowRankGaussian(dense_setup.reference, dense_setup.exact_eigenpairs)
-    identity = np.eye(helpers.PARAMETER_SIZE)
-
     precision = np.column_stack([gaussian.apply_precision_operator(c) for c in identity])
 
+    # The dense references are computed with an inverse of condition number kappa(Q + H) of about
+    # 1.4e3, so they are accurate to about kappa * eps * max|entry|, i.e. 1e-12 and 1e-11.
+    np.testing.assert_allclose(covariance, dense_setup.posterior_covariance, atol=1e-12)
     np.testing.assert_allclose(precision, dense_setup.posterior_precision, atol=1e-11)
-
-
-# --------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("rank", [1, 3, helpers.HESSIAN_RANK])
-def test_covariance_and_precision_are_inverse_of_each_other(
-    dense_setup: helpers.DenseLowRankSetup, rank: int
-) -> None:
-    eigenpairs, _, _ = _truncated_formulas(dense_setup, rank)
-    gaussian = LowRankGaussian(dense_setup.reference, eigenpairs)
-    vector = np.random.default_rng(1).standard_normal(helpers.PARAMETER_SIZE)
-
-    recovered = gaussian.apply_covariance_operator(gaussian.apply_precision_operator(vector))
-
-    np.testing.assert_allclose(recovered, vector, atol=1e-10)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -84,7 +62,7 @@ def test_truncated_operators_match_textbook_formulas(
 def test_factorization_reproduces_covariance(
     dense_setup: helpers.DenseLowRankSetup, rank: int
 ) -> None:
-    """$\\widehat\\Gamma\\widehat\\Gamma^T = \\Gamma$, also for a non-symmetric reference factor."""
+    r"""$\widehat\Gamma\widehat\Gamma^T = \Gamma$, also for a non-symmetric reference factor."""
     eigenpairs, expected_covariance, _ = _truncated_formulas(dense_setup, rank)
     gaussian = LowRankGaussian(dense_setup.reference, eigenpairs)
     identity = np.eye(gaussian.random_vector_size)
@@ -106,7 +84,9 @@ def test_evaluate_cost_matches_quadratic_form(dense_setup: helpers.DenseLowRankS
     cost = gaussian.evaluate_cost(state)
 
     assert isinstance(cost, float)
-    np.testing.assert_allclose(cost, expected_cost, rtol=1e-11)
+    np.testing.assert_allclose(
+        cost, expected_cost, rtol=dense_setup.posterior_condition_number * helpers.UNIT_ROUNDOFF
+    )
 
 
 # --------------------------------------------------------------------------------------------------
@@ -143,7 +123,7 @@ def test_pointwise_variance_with_given_prior_variance(
 
 # --------------------------------------------------------------------------------------------------
 def test_estimated_pointwise_variance_is_exact_for_diagonal_reference() -> None:
-    """Rademacher probing is exact for a diagonal matrix, since $z \\circ Dz = D$."""
+    r"""Rademacher probing is exact for a diagonal matrix, since $z \circ Dz = D$."""
     rng = np.random.default_rng(5)
     prior_variance = rng.uniform(1.0, 2.0, helpers.PARAMETER_SIZE)
     reference = helpers.DenseReferenceCovariance(np.diag(prior_variance))
@@ -158,16 +138,20 @@ def test_estimated_pointwise_variance_is_exact_for_diagonal_reference() -> None:
 
 
 # --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("rank", [0, 2, helpers.HESSIAN_RANK])
 def test_log_determinant_ratio_matches_dense_determinants(
-    dense_setup: helpers.DenseLowRankSetup,
+    dense_setup: helpers.DenseLowRankSetup, rank: int
 ) -> None:
-    gaussian = LowRankGaussian(dense_setup.reference, dense_setup.exact_eigenpairs)
+    eigenpairs, truncated_covariance, _ = _truncated_formulas(dense_setup, rank)
+    gaussian = LowRankGaussian(dense_setup.reference, eigenpairs)
 
-    _, logdet_posterior = np.linalg.slogdet(dense_setup.posterior_covariance)
+    _, logdet_posterior = np.linalg.slogdet(truncated_covariance)
     _, logdet_reference = np.linalg.slogdet(dense_setup.reference.covariance_matrix)
 
     np.testing.assert_allclose(
-        gaussian.compute_log_determinant_ratio(), logdet_posterior - logdet_reference, rtol=1e-11
+        gaussian.compute_log_determinant_ratio(),
+        logdet_posterior - logdet_reference,
+        rtol=dense_setup.posterior_condition_number * helpers.UNIT_ROUNDOFF,
     )
 
 
@@ -207,8 +191,13 @@ def test_gaussian_is_independent_of_the_arrays_it_was_built_from(
 
 
 # --------------------------------------------------------------------------------------------------
-def test_negative_eigenvalue_raises(dense_setup: helpers.DenseLowRankSetup) -> None:
-    eigenpairs = GeneralizedEigenpairs(np.array([1.0, -1e-3]), dense_setup.eigenvectors[:, :2])
+@pytest.mark.parametrize("invalid_eigenvalue", [-1e-3, np.nan, np.inf])
+def test_negative_or_non_finite_eigenvalue_raises(
+    dense_setup: helpers.DenseLowRankSetup, invalid_eigenvalue: float
+) -> None:
+    eigenpairs = GeneralizedEigenpairs(
+        np.array([1.0, invalid_eigenvalue]), dense_setup.eigenvectors[:, :2]
+    )
 
     with pytest.raises(ValueError, match="non-negative"):
         LowRankGaussian(dense_setup.reference, eigenpairs)

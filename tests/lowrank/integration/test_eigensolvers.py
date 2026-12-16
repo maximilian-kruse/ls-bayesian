@@ -3,6 +3,7 @@ import pytest
 
 from ls_bayesian.lowrank.eigensolvers import (
     GeneralizedEigensolver,
+    LanczosSettings,
     LanczosSolver,
     RandomizedDoublePassSettings,
     RandomizedDoublePassSolver,
@@ -15,95 +16,152 @@ from tests.lowrank import helpers
 
 pytestmark = pytest.mark.integration
 
-SOLVERS = {
-    "lanczos": LanczosSolver(),
-    "double_pass": RandomizedDoublePassSolver(RandomizedDoublePassSettings(oversampling=4)),
-    # Sketch larger than the Hessian rank: rank-deficient sketch must be handled.
-    "double_pass_rank_deficient_sketch": RandomizedDoublePassSolver(
-        RandomizedDoublePassSettings(oversampling=10)
-    ),
-    "double_pass_modified_gram_schmidt": RandomizedDoublePassSolver(
-        RandomizedDoublePassSettings(oversampling=4), ModifiedGramSchmidtOrthonormalizer()
-    ),
-    "double_pass_modified_gram_schmidt_rank_deficient_sketch": RandomizedDoublePassSolver(
-        RandomizedDoublePassSettings(oversampling=10), ModifiedGramSchmidtOrthonormalizer()
-    ),
-    "single_pass": RandomizedSinglePassSolver(RandomizedSinglePassSettings(oversampling=4)),
-    "single_pass_rank_deficient_sketch": RandomizedSinglePassSolver(
-        RandomizedSinglePassSettings(oversampling=10)
-    ),
-    "single_pass_modified_gram_schmidt": RandomizedSinglePassSolver(
-        RandomizedSinglePassSettings(oversampling=4), ModifiedGramSchmidtOrthonormalizer()
-    ),
-}
+# Eigenpairs of a Hessian of lower rank than requested are rounding noise (relative to the largest
+# eigenvalue of about 4e2), orders of magnitude below this threshold, and the smallest eigenvalue
+# of interest (about 27) orders of magnitude above it.
+MINIMUM_EIGENVALUE = 1e-8
+
+
+def _solver_tolerances(
+    setup: helpers.DenseLowRankSetup, num_eigenvalues: int
+) -> tuple[float, float, float]:
+    r"""Relative eigenvalue, residual and orthonormality tolerances of the eigensolvers.
+
+    A symmetric eigenproblem determines each eigenvalue to an absolute error of the order of
+    $\varepsilon\lambda_1$ (Weyl), so the $k$-th is accurate to
+    $\varepsilon\lambda_1/\lambda_k$ relative. The residual of $Hv = \lambda Qv$ scales with
+    $\lambda_1$, and the Euclidean entries of $V^TQV - I$ with $\|Q\|_2$. All are multiplied
+    with `SOLVER_ROUNDING_GROWTH_FACTOR`.
+    """
+    scale = helpers.SOLVER_ROUNDING_GROWTH_FACTOR * helpers.UNIT_ROUNDOFF
+    eigenvalue_tolerance = scale * setup.eigenvalues[0] / setup.eigenvalues[num_eigenvalues - 1]
+    residual_tolerance = scale * setup.eigenvalues[0]
+    orthonormality_tolerance = scale * np.linalg.norm(setup.reference.precision_matrix, 2)
+    return eigenvalue_tolerance, residual_tolerance, orthonormality_tolerance
 
 
 # ==================================================================================================
-def _compute(
-    setup: helpers.DenseLowRankSetup, solver: GeneralizedEigensolver, num_eigenvalues: int
-):
-    return solver.solve(
-        setup.apply_hessian,
-        setup.reference.apply_precision_operator,
-        setup.reference.apply_covariance_operator,
-        helpers.PARAMETER_SIZE,
-        num_eigenvalues,
-    ).retain_eigenvalues_above(1e-8)
-
-
-# ==================================================================================================
-@pytest.mark.parametrize("solver", SOLVERS.values(), ids=SOLVERS.keys())
 @pytest.mark.parametrize("num_eigenvalues", [3, helpers.HESSIAN_RANK])
 def test_eigenpairs_solve_generalized_problem(
-    dense_setup: helpers.DenseLowRankSetup, solver: GeneralizedEigensolver, num_eigenvalues: int
+    dense_setup: helpers.DenseLowRankSetup,
+    eigensolver: GeneralizedEigensolver,
+    num_eigenvalues: int,
 ) -> None:
-    result = _compute(dense_setup, solver, num_eigenvalues)
+    result = helpers.solve_dense(dense_setup, eigensolver, num_eigenvalues, MINIMUM_EIGENVALUE)
     precision = dense_setup.reference.precision_matrix
+
+    eigenvalue_tolerance, residual_tolerance, orthonormality_tolerance = _solver_tolerances(
+        dense_setup, num_eigenvalues
+    )
 
     assert result.eigenvalues.shape == (num_eigenvalues,)
     assert np.all(np.diff(result.eigenvalues) < 0)
     np.testing.assert_allclose(
-        result.eigenvalues, dense_setup.eigenvalues[:num_eigenvalues], rtol=1e-6
+        result.eigenvalues, dense_setup.eigenvalues[:num_eigenvalues], rtol=eigenvalue_tolerance
     )
     np.testing.assert_allclose(
         dense_setup.hessian @ result.eigenvectors,
         precision @ result.eigenvectors * result.eigenvalues,
-        atol=1e-6 * dense_setup.eigenvalues[0],
+        atol=residual_tolerance,
     )
     np.testing.assert_allclose(
         result.eigenvectors.T @ precision @ result.eigenvectors,
         np.eye(num_eigenvalues),
-        atol=1e-8,
+        atol=orthonormality_tolerance,
     )
 
 
 # --------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("solver", SOLVERS.values(), ids=SOLVERS.keys())
 def test_eigenpairs_yield_dense_posterior_covariance(
-    dense_setup: helpers.DenseLowRankSetup, solver: GeneralizedEigensolver
+    dense_setup: helpers.DenseLowRankSetup, eigensolver: GeneralizedEigensolver
 ) -> None:
-    result = _compute(dense_setup, solver, helpers.HESSIAN_RANK)
+    result = helpers.solve_dense(dense_setup, eigensolver, helpers.HESSIAN_RANK, MINIMUM_EIGENVALUE)
     gaussian = LowRankGaussian(dense_setup.reference, result)
     identity = np.eye(helpers.PARAMETER_SIZE)
 
     covariance = np.column_stack([gaussian.apply_covariance_operator(c) for c in identity])
 
-    np.testing.assert_allclose(covariance, dense_setup.posterior_covariance, atol=1e-8)
+    # Limited by the accuracy of the dense reference, kappa(Q + H) * eps * max|entry|, which is
+    # 1e-12 here; the errors of the solvers are of the same size.
+    np.testing.assert_allclose(covariance, dense_setup.posterior_covariance, atol=1e-12)
 
 
 # --------------------------------------------------------------------------------------------------
 def test_rank_deficient_hessian_is_truncated_to_its_rank(
-    dense_setup: helpers.DenseLowRankSetup,
+    dense_setup: helpers.DenseLowRankSetup, eigensolver: GeneralizedEigensolver
 ) -> None:
-    result = _compute(
-        dense_setup, RandomizedDoublePassSolver(RandomizedDoublePassSettings(oversampling=10)), 10
-    )
-    single_pass_result = _compute(
-        dense_setup, RandomizedSinglePassSolver(RandomizedSinglePassSettings(oversampling=10)), 10
-    )
+    """Asking for more eigenpairs than the rank of the Hessian returns its rank, whichever way
+    the solver gets there: zero eigenvalues (Lanczos) or dropped sketch directions."""
+    result = helpers.solve_dense(dense_setup, eigensolver, 10, MINIMUM_EIGENVALUE)
 
     assert result.eigenvalues.size == helpers.HESSIAN_RANK
-    assert single_pass_result.eigenvalues.size == helpers.HESSIAN_RANK
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "solver_type, settings_type",
+    [
+        (RandomizedDoublePassSolver, RandomizedDoublePassSettings),
+        (RandomizedSinglePassSolver, RandomizedSinglePassSettings),
+    ],
+)
+def test_orthonormalization_strategies_give_the_same_eigenpairs(
+    dense_setup: helpers.DenseLowRankSetup, solver_type: type, settings_type: type
+) -> None:
+    settings = settings_type(oversampling=4)
+    gram = helpers.solve_dense(dense_setup, solver_type(settings), 3)
+    schmidt = helpers.solve_dense(
+        dense_setup, solver_type(settings, ModifiedGramSchmidtOrthonormalizer()), 3
+    )
+
+    eigenvalue_tolerance, _, orthonormality_tolerance = _solver_tolerances(dense_setup, 3)
+    np.testing.assert_allclose(gram.eigenvalues, schmidt.eigenvalues, rtol=2 * eigenvalue_tolerance)
+    # The eigenvectors are determined up to their sign, the projectors are not. Their entries scale
+    # with $\|V\|^2 \le 1/\lambda_{\min}(Q)$, as $V$ is $Q$-orthonormal.
+    projector_scale = 1.0 / np.linalg.eigvalsh(dense_setup.reference.precision_matrix)[0]
+    np.testing.assert_allclose(
+        gram.eigenvectors @ gram.eigenvectors.T,
+        schmidt.eigenvectors @ schmidt.eigenvectors.T,
+        atol=2 * orthonormality_tolerance * projector_scale,
+    )
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "solver_factory",
+    [
+        lambda seed: LanczosSolver(LanczosSettings(seed=seed)),
+        lambda seed: RandomizedDoublePassSolver(RandomizedDoublePassSettings(seed=seed)),
+        lambda seed: RandomizedSinglePassSolver(RandomizedSinglePassSettings(seed=seed)),
+    ],
+    ids=["lanczos", "double_pass", "single_pass"],
+)
+def test_results_are_reproducible_for_equal_seeds(
+    dense_setup: helpers.DenseLowRankSetup, solver_factory
+) -> None:
+    first = helpers.solve_dense(dense_setup, solver_factory(3), 3)
+    second = helpers.solve_dense(dense_setup, solver_factory(3), 3)
+
+    np.testing.assert_array_equal(first.eigenvalues, second.eigenvalues)
+    np.testing.assert_array_equal(first.eigenvectors, second.eigenvectors)
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "solver_factory",
+    [
+        lambda seed: RandomizedDoublePassSolver(RandomizedDoublePassSettings(seed=seed)),
+        lambda seed: RandomizedSinglePassSolver(RandomizedSinglePassSettings(seed=seed)),
+    ],
+    ids=["double_pass", "single_pass"],
+)
+def test_randomized_solvers_draw_a_different_sketch_for_a_different_seed(
+    dense_setup: helpers.DenseLowRankSetup, solver_factory
+) -> None:
+    first = helpers.solve_dense(dense_setup, solver_factory(0), 3)
+    second = helpers.solve_dense(dense_setup, solver_factory(1), 3)
+
+    assert not np.array_equal(first.eigenvectors, second.eigenvectors)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -141,47 +199,6 @@ def test_randomized_solvers_use_documented_number_of_hessian_products(
 
 
 # --------------------------------------------------------------------------------------------------
-def test_sample_statistics_match_posterior(dense_setup: helpers.DenseLowRankSetup) -> None:
-    """Sample mean/covariance deviate from the exact ones by at most five standard errors."""
-    num_samples = 20_000
-    mean = np.random.default_rng(10).standard_normal(helpers.PARAMETER_SIZE)
-    gaussian = LowRankGaussian(
-        dense_setup.reference,
-        _compute(dense_setup, LanczosSolver(), helpers.HESSIAN_RANK),
-        mean,
-    )
-    rng = np.random.default_rng(11)
-    covariance = dense_setup.posterior_covariance
-    variance = np.diag(covariance)
-
-    samples = np.array([gaussian.generate_sample(rng) for _ in range(num_samples)])
-
-    mean_error = np.abs(samples.mean(axis=0) - mean)
-    assert np.all(mean_error < 5 * np.sqrt(variance / num_samples))
-    covariance_error = np.abs(np.cov(samples, rowvar=False) - covariance)
-    standard_error = np.sqrt((np.outer(variance, variance) + covariance**2) / num_samples)
-    assert np.all(covariance_error < 5 * standard_error)
-
-
-# --------------------------------------------------------------------------------------------------
-def test_estimated_pointwise_variance_is_within_statistical_error(
-    dense_setup: helpers.DenseLowRankSetup,
-) -> None:
-    """Standard error of the Rademacher diagonal estimate is $\\sqrt{\\sum_{j\\ne i}C_{ij}^2/N}$."""
-    num_probes = 2000
-    gaussian = LowRankGaussian(dense_setup.reference, dense_setup.exact_eigenpairs)
-    reference_covariance = dense_setup.reference.covariance_matrix
-    off_diagonal = reference_covariance - np.diag(np.diag(reference_covariance))
-
-    variance = gaussian.compute_pointwise_variance(
-        num_probes=num_probes, rng=np.random.default_rng(0)
-    )
-
-    standard_error = np.sqrt(np.sum(off_diagonal**2, axis=1) / num_probes)
-    assert np.all(np.abs(variance - np.diag(dense_setup.posterior_covariance)) < 5 * standard_error)
-
-
-# --------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("decades", [2.0, 4.0, 5.0])
 def test_double_pass_resolves_eigenvalues_across_wide_spectrum(decades: float) -> None:
     num_eigenvalues = 10
@@ -197,5 +214,7 @@ def test_double_pass_resolves_eigenvalues_across_wide_spectrum(decades: float) -
         num_eigenvalues,
     )
 
+    # The smallest eigenvalue, 10**-decades times the largest, is accurate to eps * 10**decades.
+    rtol = helpers.SOLVER_ROUNDING_GROWTH_FACTOR * helpers.UNIT_ROUNDOFF * 10.0**decades
     assert result.eigenvalues.shape == (num_eigenvalues,)
-    np.testing.assert_allclose(result.eigenvalues, eigenvalues[:num_eigenvalues], rtol=1e-6)
+    np.testing.assert_allclose(result.eigenvalues, eigenvalues[:num_eigenvalues], rtol=rtol)

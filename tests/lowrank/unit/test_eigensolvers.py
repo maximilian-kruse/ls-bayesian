@@ -1,9 +1,11 @@
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 
 from ls_bayesian.lowrank.eigensolvers import (
     GeneralizedEigenpairs,
     GeneralizedEigensolver,
+    LanczosSettings,
     LanczosSolver,
     RandomizedDoublePassSettings,
     RandomizedDoublePassSolver,
@@ -16,20 +18,37 @@ pytestmark = pytest.mark.unit
 
 
 # ==================================================================================================
-def _solve(setup: helpers.DenseLowRankSetup, solver: GeneralizedEigensolver, num_eigenvalues: int):
-    return solver.solve(
-        setup.apply_hessian,
-        setup.reference.apply_precision_operator,
-        setup.reference.apply_covariance_operator,
-        helpers.PARAMETER_SIZE,
-        num_eigenvalues,
-    )
 
 
 # ==================================================================================================
 def test_eigenpairs_with_inconsistent_shapes_raise() -> None:
     with pytest.raises(ValueError, match="do not match"):
         GeneralizedEigenpairs(np.ones(3), np.ones((5, 2)))
+
+
+# --------------------------------------------------------------------------------------------------
+def test_eigenvalues_must_be_one_dimensional() -> None:
+    with pytest.raises(ValueError, match="1D"):
+        GeneralizedEigenpairs(np.ones((2, 2)), np.ones((5, 2)))
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("settings_class", "invalid_arguments"),
+    [
+        (LanczosSettings, {"tolerance": 0.0}),
+        (RandomizedDoublePassSettings, {"oversampling": -1}),
+        (RandomizedSinglePassSettings, {"oversampling": -1}),
+    ],
+)
+def test_settings_reject_out_of_range_values(settings_class: type, invalid_arguments: dict) -> None:
+    with pytest.raises(BeartypeCallHintViolation):
+        settings_class(**invalid_arguments)
+
+
+# --------------------------------------------------------------------------------------------------
+def test_lanczos_tolerance_may_be_an_integer() -> None:
+    assert LanczosSettings(tolerance=1).tolerance == 1
 
 
 # --------------------------------------------------------------------------------------------------
@@ -56,14 +75,11 @@ def test_minimum_eigenvalue_sets_the_discard_threshold() -> None:
 
 
 # --------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize(
-    "solver", [LanczosSolver(), RandomizedDoublePassSolver(), RandomizedSinglePassSolver()]
-)
 def test_too_many_eigenvalues_raise(
-    dense_setup: helpers.DenseLowRankSetup, solver: GeneralizedEigensolver
+    dense_setup: helpers.DenseLowRankSetup, eigensolver: GeneralizedEigensolver
 ) -> None:
     with pytest.raises(ValueError, match="exceeds the parameter size"):
-        _solve(dense_setup, solver, helpers.PARAMETER_SIZE + 1)
+        helpers.solve_dense(dense_setup, eigensolver, helpers.PARAMETER_SIZE + 1)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -71,7 +87,7 @@ def test_lanczos_requires_fewer_eigenvalues_than_parameter_size(
     dense_setup: helpers.DenseLowRankSetup,
 ) -> None:
     with pytest.raises(ValueError, match="fewer eigenvalues"):
-        _solve(dense_setup, LanczosSolver(), helpers.PARAMETER_SIZE)
+        helpers.solve_dense(dense_setup, LanczosSolver(), helpers.PARAMETER_SIZE)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -91,4 +107,4 @@ def test_sketch_larger_than_parameter_size_raises(
     dense_setup: helpers.DenseLowRankSetup, solver: GeneralizedEigensolver
 ) -> None:
     with pytest.raises(ValueError, match="Sketch size"):
-        _solve(dense_setup, solver, 2)
+        helpers.solve_dense(dense_setup, solver, 2)
