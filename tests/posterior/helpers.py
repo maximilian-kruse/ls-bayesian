@@ -245,6 +245,6 @@ def create_nonlinear_posterior_setup(
 
 
 # ==================================================================================================
-POSTERIOR_TUTORIALS_DIR = notebook_helpers.REPO_ROOT / "tutorials" / "posterior"
-POSTERIOR_NOTEBOOK = POSTERIOR_TUTORIALS_DIR / "posterior.ipynb"
+POSTERIOR_EXAMPLES_DIR = notebook_helpers.REPO_ROOT / "examples" / "posterior"
+POSTERIOR_NOTEBOOK = POSTERIOR_EXAMPLES_DIR / "posterior.ipynb"
 NOTEBOOK_EXECUTION_TIMEOUT_SECONDS = 120

@@ -14,7 +14,7 @@ from tests import notebook_helpers
 pytestmark = pytest.mark.integration
 
 NOTEBOOK_TIMEOUT_SECONDS = 300
-NOTEBOOK_PATH = notebook_helpers.REPO_ROOT / "tutorials" / "lowrank" / "lowrank_gaussian.ipynb"
+NOTEBOOK_PATH = notebook_helpers.REPO_ROOT / "examples" / "lowrank" / "lowrank_gaussian.ipynb"
 
 # Expressions evaluated in the notebook's final namespace, after all of its own cells have run.
 RESULT_EXPRESSIONS = {

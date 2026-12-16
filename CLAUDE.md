@@ -21,7 +21,7 @@ smallest appropriate change → tests → run checks → review diff.
 
 ## Architecture
 Subpackages in `src/ls_bayesian/` never import each other (only `common/`). Each
-defines the interfaces it consumes as ABCs; application-layer adapters (tutorials,
+defines the interfaces it consumes as ABCs; application-layer adapters (examples,
 test helpers) wire concrete pieces together.
 - `spde_prior/`: SPDE Gaussian priors on dolfinx; `SPDEPriorBuilder` + component strategies.
 - `posterior/`: `LogPosterior` = `Likelihood` + `ParameterToSolutionMap` + `GaussianPrior`
@@ -48,7 +48,7 @@ test helpers) wire concrete pieces together.
   samples, pointwise variance and log-determinant ratio over a `ReferenceCovariance` ABC
   (`interfaces.py`).
 
-Tutorial notebooks (`tutorials/<sub>/`) are executed as integration tests via
+Example notebooks (`examples/<sub>/`) are executed as integration tests via
 `tests/notebook_helpers.py` — keep them runnable. Tests per subpackage: `unit/`,
 `integration/` (anything running a full loop), `parallel/`; helpers in `helpers.py`,
 fixtures only in `conftest.py`.

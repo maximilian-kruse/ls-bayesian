@@ -334,7 +334,7 @@ class FakeHessianOptimizer(FakeOptimizer):
 
 
 # ==================================================================================================
-OPTIMIZATION_TUTORIALS_DIR = notebook_helpers.REPO_ROOT / "tutorials" / "optimization"
-SCIPY_LBFGS_NOTEBOOK = OPTIMIZATION_TUTORIALS_DIR / "scipy_lbfgsb.ipynb"
-CUSTOM_LBFGS_NOTEBOOK = OPTIMIZATION_TUTORIALS_DIR / "custom_lbfgs.ipynb"
+OPTIMIZATION_EXAMPLES_DIR = notebook_helpers.REPO_ROOT / "examples" / "optimization"
+SCIPY_LBFGS_NOTEBOOK = OPTIMIZATION_EXAMPLES_DIR / "scipy_lbfgsb.ipynb"
+CUSTOM_LBFGS_NOTEBOOK = OPTIMIZATION_EXAMPLES_DIR / "custom_lbfgs.ipynb"
 NOTEBOOK_EXECUTION_TIMEOUT_SECONDS = 120

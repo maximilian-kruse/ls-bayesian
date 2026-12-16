@@ -355,10 +355,10 @@ class RecordingStorage(MCMCStorage):
 
 
 # ==================================================================================================
-MCMC_TUTORIALS_DIR = notebook_helpers.REPO_ROOT / "tutorials" / "mcmc"
-PCN_NOTEBOOK = MCMC_TUTORIALS_DIR / "pcn.ipynb"
-MALA_NOTEBOOK = MCMC_TUTORIALS_DIR / "mala.ipynb"
-PMALA_NOTEBOOK = MCMC_TUTORIALS_DIR / "pmala.ipynb"
+MCMC_EXAMPLES_DIR = notebook_helpers.REPO_ROOT / "examples" / "mcmc"
+PCN_NOTEBOOK = MCMC_EXAMPLES_DIR / "pcn.ipynb"
+MALA_NOTEBOOK = MCMC_EXAMPLES_DIR / "mala.ipynb"
+PMALA_NOTEBOOK = MCMC_EXAMPLES_DIR / "pmala.ipynb"
 NOTEBOOK_EXECUTION_TIMEOUT_SECONDS = 120
 
 

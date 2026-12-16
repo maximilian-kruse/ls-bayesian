@@ -382,9 +382,9 @@ def whitened_sample_z_scores(
 
 
 # ==================================================================================================
-PRIOR_TUTORIALS_DIR = notebook_helpers.REPO_ROOT / "tutorials" / "prior"
-BUILDER_NOTEBOOK = PRIOR_TUTORIALS_DIR / "builder.ipynb"
-COMPONENTS_NOTEBOOK = PRIOR_TUTORIALS_DIR / "components.ipynb"
+PRIOR_EXAMPLES_DIR = notebook_helpers.REPO_ROOT / "examples" / "prior"
+BUILDER_NOTEBOOK = PRIOR_EXAMPLES_DIR / "builder.ipynb"
+COMPONENTS_NOTEBOOK = PRIOR_EXAMPLES_DIR / "components.ipynb"
 # The notebooks assemble FEM matrices, run Krylov solves, and render PyVista/matplotlib figures,
 # which can take tens of seconds on CI hardware.
 NOTEBOOK_EXECUTION_TIMEOUT_SECONDS = 600
