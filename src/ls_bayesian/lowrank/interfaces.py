@@ -1,13 +1,36 @@
-r"""ABC interface of the reference covariance that low-rank Gaussian approximations build upon.
+r"""Interfaces and shared types of the low-rank subpackage.
 
 Classes:
     ReferenceCovariance: ABC interface for the covariance $\Gamma_0$ of a reference Gaussian, e.g.
         a prior, which is corrected by a low-rank update.
+
+Types:
+    VectorAction: Matrix-free action on a vector, e.g. a Hessian or precision product.
+
+Functions:
+    apply_columnwise: Apply a `VectorAction` to every column of a matrix.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 
 import numpy as np
+
+VectorAction = Callable[
+    [np.ndarray[tuple[int], np.dtype[np.float64]]], np.ndarray[tuple[int], np.dtype[np.float64]]
+]
+
+
+# ==================================================================================================
+def apply_columnwise(
+    action: VectorAction, matrix: np.ndarray[tuple[int, int], np.dtype[np.float64]]
+) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    """Apply a vector action to each column of a matrix. The loop is at the boundary to the
+    matrix-free callables, which are defined on single vectors. A matrix without columns is
+    returned as an empty matrix of the same shape."""
+    if matrix.shape[1] == 0:
+        return np.empty(matrix.shape)
+    return np.column_stack([action(column) for column in matrix.T])
 
 
 # ==================================================================================================

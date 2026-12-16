@@ -4,22 +4,37 @@ import pytest
 from ls_bayesian.lowrank.eigensolvers import (
     GeneralizedEigensolver,
     LanczosSolver,
+    RandomizedDoublePassSettings,
     RandomizedDoublePassSolver,
+    RandomizedSinglePassSettings,
     RandomizedSinglePassSolver,
-    compute_generalized_eigenpairs,
 )
 from ls_bayesian.lowrank.gaussian import LowRankGaussian
+from ls_bayesian.lowrank.orthonormalization import ModifiedGramSchmidtOrthonormalizer
 from tests.lowrank import helpers
 
 pytestmark = pytest.mark.integration
 
 SOLVERS = {
     "lanczos": LanczosSolver(),
-    "double_pass": RandomizedDoublePassSolver(oversampling=4),
+    "double_pass": RandomizedDoublePassSolver(RandomizedDoublePassSettings(oversampling=4)),
     # Sketch larger than the Hessian rank: rank-deficient sketch must be handled.
-    "double_pass_rank_deficient_sketch": RandomizedDoublePassSolver(oversampling=10),
-    "single_pass": RandomizedSinglePassSolver(oversampling=4),
-    "single_pass_rank_deficient_sketch": RandomizedSinglePassSolver(oversampling=10),
+    "double_pass_rank_deficient_sketch": RandomizedDoublePassSolver(
+        RandomizedDoublePassSettings(oversampling=10)
+    ),
+    "double_pass_modified_gram_schmidt": RandomizedDoublePassSolver(
+        RandomizedDoublePassSettings(oversampling=4), ModifiedGramSchmidtOrthonormalizer()
+    ),
+    "double_pass_modified_gram_schmidt_rank_deficient_sketch": RandomizedDoublePassSolver(
+        RandomizedDoublePassSettings(oversampling=10), ModifiedGramSchmidtOrthonormalizer()
+    ),
+    "single_pass": RandomizedSinglePassSolver(RandomizedSinglePassSettings(oversampling=4)),
+    "single_pass_rank_deficient_sketch": RandomizedSinglePassSolver(
+        RandomizedSinglePassSettings(oversampling=10)
+    ),
+    "single_pass_modified_gram_schmidt": RandomizedSinglePassSolver(
+        RandomizedSinglePassSettings(oversampling=4), ModifiedGramSchmidtOrthonormalizer()
+    ),
 }
 
 
@@ -27,15 +42,13 @@ SOLVERS = {
 def _compute(
     setup: helpers.DenseLowRankSetup, solver: GeneralizedEigensolver, num_eigenvalues: int
 ):
-    return compute_generalized_eigenpairs(
+    return solver.solve(
         setup.apply_hessian,
         setup.reference.apply_precision_operator,
         setup.reference.apply_covariance_operator,
         helpers.PARAMETER_SIZE,
         num_eigenvalues,
-        solver,
-        minimum_eigenvalue=1e-8,
-    )
+    ).retain_eigenvalues_above(1e-8)
 
 
 # ==================================================================================================
@@ -82,8 +95,12 @@ def test_eigenpairs_yield_dense_posterior_covariance(
 def test_rank_deficient_hessian_is_truncated_to_its_rank(
     dense_setup: helpers.DenseLowRankSetup,
 ) -> None:
-    result = _compute(dense_setup, RandomizedDoublePassSolver(oversampling=10), 10)
-    single_pass_result = _compute(dense_setup, RandomizedSinglePassSolver(oversampling=10), 10)
+    result = _compute(
+        dense_setup, RandomizedDoublePassSolver(RandomizedDoublePassSettings(oversampling=10)), 10
+    )
+    single_pass_result = _compute(
+        dense_setup, RandomizedSinglePassSolver(RandomizedSinglePassSettings(oversampling=10)), 10
+    )
 
     assert result.eigenvalues.size == helpers.HESSIAN_RANK
     assert single_pass_result.eigenvalues.size == helpers.HESSIAN_RANK
@@ -93,8 +110,8 @@ def test_rank_deficient_hessian_is_truncated_to_its_rank(
 @pytest.mark.parametrize(
     ("solver", "expected_num_hessian_products"),
     [
-        (RandomizedDoublePassSolver(oversampling=2), 2 * (2 + 2)),
-        (RandomizedSinglePassSolver(oversampling=2), 2 + 2),
+        (RandomizedDoublePassSolver(RandomizedDoublePassSettings(oversampling=2)), 2 * (2 + 2)),
+        (RandomizedSinglePassSolver(RandomizedSinglePassSettings(oversampling=2)), 2 + 2),
     ],
     ids=["double_pass", "single_pass"],
 )
@@ -132,12 +149,12 @@ def test_sample_statistics_match_posterior(dense_setup: helpers.DenseLowRankSetu
         dense_setup.reference,
         _compute(dense_setup, LanczosSolver(), helpers.HESSIAN_RANK),
         mean,
-        seed=11,
     )
+    rng = np.random.default_rng(11)
     covariance = dense_setup.posterior_covariance
     variance = np.diag(covariance)
 
-    samples = np.array([gaussian.generate_sample() for _ in range(num_samples)])
+    samples = np.array([gaussian.generate_sample(rng) for _ in range(num_samples)])
 
     mean_error = np.abs(samples.mean(axis=0) - mean)
     assert np.all(mean_error < 5 * np.sqrt(variance / num_samples))
@@ -156,7 +173,9 @@ def test_estimated_pointwise_variance_is_within_statistical_error(
     reference_covariance = dense_setup.reference.covariance_matrix
     off_diagonal = reference_covariance - np.diag(np.diag(reference_covariance))
 
-    variance = gaussian.compute_pointwise_variance(num_probes=num_probes)
+    variance = gaussian.compute_pointwise_variance(
+        num_probes=num_probes, rng=np.random.default_rng(0)
+    )
 
     standard_error = np.sqrt(np.sum(off_diagonal**2, axis=1) / num_probes)
     assert np.all(np.abs(variance - np.diag(dense_setup.posterior_covariance)) < 5 * standard_error)
@@ -170,14 +189,12 @@ def test_double_pass_resolves_eigenvalues_across_wide_spectrum(decades: float) -
         seed=0, num_eigenvalues=num_eigenvalues, decades=decades
     )
 
-    result = compute_generalized_eigenpairs(
+    result = RandomizedDoublePassSolver(RandomizedDoublePassSettings(oversampling=10)).solve(
         lambda vector: hessian @ vector,
         reference.apply_precision_operator,
         reference.apply_covariance_operator,
         helpers.PARAMETER_SIZE,
         num_eigenvalues,
-        RandomizedDoublePassSolver(oversampling=10),
-        minimum_eigenvalue=0.0,
     )
 
     assert result.eigenvalues.shape == (num_eigenvalues,)

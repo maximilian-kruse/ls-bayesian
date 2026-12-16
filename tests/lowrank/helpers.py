@@ -10,7 +10,7 @@ from typing import override
 import numpy as np
 import scipy.linalg
 
-from ls_bayesian.lowrank.eigensolvers import GeneralizedEigenpairs, GeneralizedEigensolver
+from ls_bayesian.lowrank.eigensolvers import GeneralizedEigenpairs
 from ls_bayesian.lowrank.interfaces import ReferenceCovariance
 
 PARAMETER_SIZE = 30
@@ -44,18 +44,6 @@ class DenseReferenceCovariance(ReferenceCovariance):
     @override
     def apply_precision_operator(self, vector: np.ndarray) -> np.ndarray:
         return self.precision_matrix @ vector
-
-
-# ==================================================================================================
-class FixedEigensolver(GeneralizedEigensolver):
-    """Solver returning given eigenpairs, to test post-processing independent of an algorithm."""
-
-    def __init__(self, eigenpairs: GeneralizedEigenpairs) -> None:
-        self._eigenpairs = eigenpairs
-
-    @override
-    def solve(self, hessian_action, precision_action, covariance_action, size, num_eigenvalues):
-        return self._eigenpairs
 
 
 # ==================================================================================================

@@ -151,7 +151,7 @@ def test_estimated_pointwise_variance_is_exact_for_diagonal_reference() -> None:
     eigenpairs = GeneralizedEigenpairs(np.array([2.0, 0.5]), eigenvectors)
     gaussian = LowRankGaussian(reference, eigenpairs)
 
-    estimated = gaussian.compute_pointwise_variance(num_probes=3)
+    estimated = gaussian.compute_pointwise_variance(num_probes=3, rng=np.random.default_rng(0))
     given = gaussian.compute_pointwise_variance(prior_variance=prior_variance)
 
     np.testing.assert_allclose(estimated, given, rtol=1e-12)
@@ -172,16 +172,38 @@ def test_log_determinant_ratio_matches_dense_determinants(
 
 
 # --------------------------------------------------------------------------------------------------
-def test_generate_sample_is_reproducible_for_equal_seed_and_varies_between_calls(
+def test_generate_sample_is_reproducible_for_equal_generator_state_and_varies_between_calls(
     dense_setup: helpers.DenseLowRankSetup,
 ) -> None:
-    first = LowRankGaussian(dense_setup.reference, dense_setup.exact_eigenpairs, seed=7)
-    second = LowRankGaussian(dense_setup.reference, dense_setup.exact_eigenpairs, seed=7)
+    gaussian = LowRankGaussian(dense_setup.reference, dense_setup.exact_eigenpairs)
+    first_rng, second_rng = np.random.default_rng(7), np.random.default_rng(7)
 
-    first_sample, first_sample_again = first.generate_sample(), first.generate_sample()
+    first_sample = gaussian.generate_sample(first_rng)
+    first_sample_again = gaussian.generate_sample(first_rng)
 
-    np.testing.assert_array_equal(first_sample, second.generate_sample())
+    np.testing.assert_array_equal(first_sample, gaussian.generate_sample(second_rng))
     assert not np.allclose(first_sample, first_sample_again)
+
+
+# --------------------------------------------------------------------------------------------------
+def test_gaussian_is_independent_of_the_arrays_it_was_built_from(
+    dense_setup: helpers.DenseLowRankSetup,
+) -> None:
+    mean = np.zeros(helpers.PARAMETER_SIZE)
+    eigenvalues = dense_setup.exact_eigenpairs.eigenvalues.copy()
+    eigenvectors = dense_setup.exact_eigenpairs.eigenvectors.copy()
+    gaussian = LowRankGaussian(
+        dense_setup.reference, GeneralizedEigenpairs(eigenvalues, eigenvectors), mean
+    )
+    vector = np.ones(helpers.PARAMETER_SIZE)
+    covariance_action = gaussian.apply_covariance_operator(vector)
+
+    mean += 1.0
+    eigenvalues *= 2.0
+    eigenvectors *= 2.0
+
+    np.testing.assert_array_equal(gaussian.mean, np.zeros(helpers.PARAMETER_SIZE))
+    np.testing.assert_array_equal(gaussian.apply_covariance_operator(vector), covariance_action)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -211,25 +233,14 @@ def test_non_positive_number_of_probes_raises(dense_setup: helpers.DenseLowRankS
     gaussian = LowRankGaussian(dense_setup.reference, dense_setup.exact_eigenpairs)
 
     with pytest.raises(ValueError, match="probes"):
-        gaussian.compute_pointwise_variance(num_probes=0)
+        gaussian.compute_pointwise_variance(num_probes=0, rng=np.random.default_rng(0))
 
 
-# ==================================================================================================
-def test_drift_matches_the_raw_formula_and_its_reference_precision_image(
+# --------------------------------------------------------------------------------------------------
+def test_estimating_the_variance_requires_a_generator(
     dense_setup: helpers.DenseLowRankSetup,
 ) -> None:
-    """$g = u - \\Gamma(\\nabla\\Phi + \\Gamma_0^{-1}u)$ and $\\Gamma_0^{-1}g$ from the low-rank
-    structure equal the dense raw formula."""
-    rank = 3
-    eigenpairs, covariance, _ = _truncated_formulas(dense_setup, rank)
-    gaussian = LowRankGaussian(dense_setup.reference, eigenpairs)
-    rng = np.random.default_rng(5)
-    state = rng.standard_normal(helpers.PARAMETER_SIZE)
-    gradient = rng.standard_normal(helpers.PARAMETER_SIZE)
-    precision = dense_setup.reference.precision_matrix
+    gaussian = LowRankGaussian(dense_setup.reference, dense_setup.exact_eigenpairs)
 
-    drift, precision_drift = gaussian.compute_drift(state, gradient)
-
-    expected = state - covariance @ (gradient + precision @ state)
-    np.testing.assert_allclose(drift, expected, atol=1e-10)
-    np.testing.assert_allclose(precision_drift, precision @ expected, atol=1e-10)
+    with pytest.raises(ValueError, match="rng"):
+        gaussian.compute_pointwise_variance()

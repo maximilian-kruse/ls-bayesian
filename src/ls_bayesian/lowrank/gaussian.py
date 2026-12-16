@@ -39,10 +39,9 @@ class LowRankGaussian:
     expressed in; all vector arguments have shape `(parameter_size,)`, where `parameter_size` is
     the number of rows of the eigenvectors. The class is independent of the origin of the
     reference and the eigenpairs, see
-    [`compute_generalized_eigenpairs`]
-    [ls_bayesian.lowrank.eigensolvers.compute_generalized_eigenpairs]. The accuracy of the
-    covariance is limited by the number of eigenpairs, and by how well the reference's covariance
-    and precision actions invert each other.
+    [`GeneralizedEigensolver`][ls_bayesian.lowrank.eigensolvers.GeneralizedEigensolver]. The
+    accuracy of the covariance is limited by the number of eigenpairs, and by how well the
+    reference's covariance and precision actions invert each other.
 
     Methods:
         apply_covariance_factorization: Apply the covariance factorization $\widehat{\Gamma}$.
@@ -65,7 +64,6 @@ class LowRankGaussian:
         reference: ReferenceCovariance,
         eigenpairs: GeneralizedEigenpairs,
         mean: np.ndarray[tuple[int], np.dtype[np.float64]] | None = None,
-        seed: int = 0,
     ) -> None:
         r"""Initialize the low-rank Gaussian.
 
@@ -75,21 +73,25 @@ class LowRankGaussian:
                 with non-negative eigenvalues.
             mean (np.ndarray[tuple[int], np.dtype[np.float64]] | None): Mean $\bar m$, shape
                 `(parameter_size,)`. Defaults to zero.
-            seed (int): Seed of the generator of `generate_sample`. Defaults to `0`.
 
         Raises:
             ValueError: If an eigenvalue is negative or not finite, or the shape of the mean does
                 not match the eigenvectors.
+
+        Note:
+            The eigenpairs and the mean are copied, so later changes to the arrays passed in do
+            not affect the Gaussian.
         """
-        eigenvalues = np.asarray(eigenpairs.eigenvalues, dtype=np.float64)
-        eigenvectors = np.asarray(eigenpairs.eigenvectors, dtype=np.float64)
+        eigenvalues = np.array(eigenpairs.eigenvalues, dtype=np.float64)
+        eigenvectors = np.array(eigenpairs.eigenvectors, dtype=np.float64)
         parameter_size = eigenvectors.shape[0]
         if not np.all(np.isfinite(eigenvalues) & (eigenvalues >= 0.0)):
             raise ValueError(
                 f"Eigenvalues must be finite and non-negative, but are {eigenvalues}. "
-                "Discard non-positive eigenvalues, e.g. with `compute_generalized_eigenpairs`."
+                "Discard non-positive eigenvalues with "
+                "`GeneralizedEigenpairs.retain_eigenvalues_above`."
             )
-        mean = np.zeros(parameter_size) if mean is None else np.asarray(mean, dtype=np.float64)
+        mean = np.zeros(parameter_size) if mean is None else np.array(mean, dtype=np.float64)
         if mean.shape != (parameter_size,):
             raise ValueError(
                 f"Mean has shape {mean.shape}, but the eigenvectors have {parameter_size} rows."
@@ -98,10 +100,8 @@ class LowRankGaussian:
         self._eigenvalues = eigenvalues
         self._eigenvectors = eigenvectors
         self._mean = mean
-        self._rng = np.random.default_rng(seed)
         self._covariance_weights = eigenvalues / (1.0 + eigenvalues)
         self._factorization_weights = 1.0 - 1.0 / np.sqrt(1.0 + eigenvalues)
-        self._prior_weighted_eigenvectors: np.ndarray | None = None
 
     # ----------------------------------------------------------------------------------------------
     @property
@@ -157,45 +157,6 @@ class LowRankGaussian:
         return precision_applied + self._reference.apply_precision_operator(correction)
 
     # ----------------------------------------------------------------------------------------------
-    def compute_drift(
-        self,
-        state: np.ndarray[tuple[int], np.dtype[np.float64]],
-        gradient: np.ndarray[tuple[int], np.dtype[np.float64]],
-    ) -> tuple[
-        np.ndarray[tuple[int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]
-    ]:
-        r"""The drift $g = (I - \Gamma\Gamma_0^{-1})u - \Gamma\nabla\Phi$ of the Langevin dynamics
-        preconditioned with $\Gamma$, and $\Gamma_0^{-1}g$, relative to the reference $\Gamma_0$.
-
-        With $\Gamma = \Gamma_0 - VDV^T$ and $P = \Gamma_0^{-1}V$ (computed once):
-        $(I - \Gamma\Gamma_0^{-1})u = VDP^Tu$ and $\Gamma_0^{-1}\Gamma x = x - PDV^Tx$. The
-        reference precision is applied to no state or gradient, only to the columns of $V$.
-
-        Args:
-            state (np.ndarray): State $u - \bar m$ (shape `(parameter_size,)`).
-            gradient (np.ndarray): $\nabla\Phi$.
-
-        Returns:
-            tuple[np.ndarray, np.ndarray]: $g$ and $\Gamma_0^{-1}g$.
-        """
-        if self._prior_weighted_eigenvectors is None:
-            self._prior_weighted_eigenvectors = np.stack(
-                [
-                    self._reference.apply_precision_operator(self._eigenvectors[:, i])
-                    for i in range(self._eigenvectors.shape[1])
-                ],
-                axis=1,
-            )
-        weighted = self._prior_weighted_eigenvectors
-        state = np.asarray(state, dtype=np.float64)
-        gradient = np.asarray(gradient, dtype=np.float64)
-        deviation = self._covariance_weights * (weighted.T @ state)
-        gradient_coefficients = self._covariance_weights * (self._eigenvectors.T @ gradient)
-        drift = self._eigenvectors @ deviation - self.apply_covariance_operator(gradient)
-        precision_drift = weighted @ (deviation + gradient_coefficients) - gradient
-        return drift, precision_drift
-
-    # ----------------------------------------------------------------------------------------------
     def apply_covariance_factorization(
         self, random_vector: np.ndarray[tuple[int], np.dtype[np.float64]]
     ) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
@@ -241,14 +202,19 @@ class LowRankGaussian:
         )
 
     # ----------------------------------------------------------------------------------------------
-    def generate_sample(self) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
-        r"""Draw a sample $\bar m + \widehat{\Gamma}\xi$. Successive calls draw different samples,
-        reproducible for a given seed.
+    def generate_sample(
+        self, rng: np.random.Generator
+    ) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+        r"""Draw a sample $\bar m + \widehat{\Gamma}\xi$.
+
+        Args:
+            rng (np.random.Generator): Generator of the standard normal vector $\xi$. Its state
+                advances, so successive calls draw different samples.
 
         Returns:
             np.ndarray[tuple[int], np.dtype[np.float64]]: Sample, shape `(parameter_size,)`.
         """
-        random_vector = self._rng.standard_normal(self.random_vector_size)
+        random_vector = rng.standard_normal(self.random_vector_size)
         return self._mean + self.apply_covariance_factorization(random_vector)
 
     # ----------------------------------------------------------------------------------------------
@@ -256,7 +222,7 @@ class LowRankGaussian:
         self,
         prior_variance: np.ndarray[tuple[int], np.dtype[np.float64]] | None = None,
         num_probes: int = 128,
-        seed: int = 0,
+        rng: np.random.Generator | None = None,
     ) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
         r"""Compute the diagonal of $\Gamma$, $\mathrm{diag}(\Gamma_0) - \mathrm{diag}(VDV^T)$.
 
@@ -273,20 +239,23 @@ class LowRankGaussian:
                 of the reference covariance $\Gamma_0$, shape `(parameter_size,)`. Estimated if
                 `None`. Defaults to `None`.
             num_probes (int): Number $N$ of probing vectors for the estimate. Defaults to `128`.
-            seed (int): Seed of the probing vectors. Defaults to `0`.
+            rng (np.random.Generator | None): Generator of the probing vectors, required if
+                `prior_variance` is `None`. Defaults to `None`.
 
         Returns:
             np.ndarray[tuple[int], np.dtype[np.float64]]: Pointwise variance, shape
                 `(parameter_size,)`.
 
         Raises:
-            ValueError: If `prior_variance` has the wrong shape or `num_probes` is not positive.
+            ValueError: If `prior_variance` has the wrong shape, or if it is `None` and `rng` is
+                `None` or `num_probes` is not positive.
         """
         parameter_size = self._eigenvectors.shape[0]
         if prior_variance is None:
             if num_probes <= 0:
                 raise ValueError(f"Number of probes must be positive, but is {num_probes}.")
-            rng = np.random.default_rng(seed)
+            if rng is None:
+                raise ValueError("A random generator `rng` is required to estimate the variance.")
             probes = rng.choice([-1.0, 1.0], size=(num_probes, parameter_size))
             prior_variance = np.mean(
                 [probe * self._reference.apply_covariance_operator(probe) for probe in probes],

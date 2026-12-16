@@ -14,38 +14,33 @@ Stadler, 2013; Villa, Petra, Ghattas, 2021), see
 require $H$, $Q$ and $Q^{-1}$ as callables.
 
 Classes:
-    GeneralizedEigenpairs: Eigenvalues and $Q$-orthonormal eigenvectors.
+    GeneralizedEigenpairs: Eigenvalues and $Q$-orthonormal eigenvectors, with the removal of
+        eigenpairs that carry no information.
     GeneralizedEigensolver: ABC strategy interface for generalized eigensolvers.
     LanczosSolver: Implicitly restarted Lanczos method (ARPACK).
     RandomizedDoublePassSolver: Randomized double-pass algorithm (Saibaba et al., 2016).
     RandomizedSinglePassSolver: Randomized single-pass algorithm (Saibaba et al., 2016), half the
         Hessian products of the double pass at lower accuracy.
-
-Functions:
-    compute_generalized_eigenpairs: Solve the problem with a given solver and discard eigenvalues
-        that are not positive.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
 from dataclasses import dataclass
+from numbers import Real
 from typing import Annotated, override
 
 import numpy as np
 import scipy.sparse.linalg as sla
 from beartype.vale import Is
 
-VectorAction = Callable[
-    [np.ndarray[tuple[int], np.dtype[np.float64]]], np.ndarray[tuple[int], np.dtype[np.float64]]
-]
+from ls_bayesian.lowrank.interfaces import VectorAction, apply_columnwise
+from ls_bayesian.lowrank.orthonormalization import (
+    GramMatrixOrthonormalizer,
+    PrecisionOrthonormalizer,
+)
+
 PositiveInt = Annotated[int, Is[lambda value: value > 0]]
 NonNegativeInt = Annotated[int, Is[lambda value: value >= 0]]
-PositiveFloat = Annotated[float, Is[lambda value: value > 0]]
-
-# Eigenvalues of a Gram matrix are only accurate relative to the largest one, to about machine
-# precision. Directions with smaller Gram eigenvalues are numerical noise, i.e. the sketched
-# subspace is rank deficient (e.g. if the Hessian has a lower rank than the sketch size).
-_RELATIVE_RANK_TOLERANCE = 1e-12
+PositiveReal = Annotated[Real, Is[lambda value: value > 0]]
 
 
 # ==================================================================================================
@@ -73,17 +68,39 @@ class GeneralizedEigenpairs:
                 f"{self.eigenvalues.size} eigenvalues."
             )
 
+    # ----------------------------------------------------------------------------------------------
+    def retain_eigenvalues_above(self, minimum_eigenvalue: float = 0.0) -> GeneralizedEigenpairs:
+        r"""Discard the eigenpairs with $\lambda \le$ `minimum_eigenvalue`.
+
+        A Gauss-Newton Hessian is positive semi-definite, but numerical errors, or a Hessian of
+        rank lower than the number of requested eigenpairs, lead to eigenvalues that are zero up
+        to rounding errors, possibly with negative sign. They carry no information on the data
+        and have to be removed before the pairs are used in a
+        [`LowRankGaussian`][ls_bayesian.lowrank.gaussian.LowRankGaussian].
+
+        Args:
+            minimum_eigenvalue (float): Threshold. Defaults to `0.0`.
+
+        Returns:
+            GeneralizedEigenpairs: Retained eigenpairs, in the original (descending) order.
+        """
+        retained = self.eigenvalues > minimum_eigenvalue
+        return GeneralizedEigenpairs(self.eigenvalues[retained], self.eigenvectors[:, retained])
+
 
 # ==================================================================================================
 class GeneralizedEigensolver(ABC):
     r"""ABC strategy interface for solvers of $Hv = \lambda Qv$ for the dominant eigenpairs.
+
+    Template method: `solve` validates the arguments that all solvers share and calls the
+    algorithm of the subclass, `_solve`. Constraints that stem from a particular algorithm are
+    checked there.
 
     Methods:
         solve: Compute the dominant eigenpairs.
     """
 
     # ----------------------------------------------------------------------------------------------
-    @abstractmethod
     def solve(
         self,
         hessian_action: VectorAction,
@@ -96,20 +113,64 @@ class GeneralizedEigensolver(ABC):
 
         Args:
             hessian_action (VectorAction): Product with the symmetric positive semi-definite
-                Hessian $H$.
-            precision_action (VectorAction): Product with the precision $Q$.
-            covariance_action (VectorAction): Product with $Q^{-1}$.
+                Hessian $H$, e.g. Gauss-Newton, in the same (coefficient) space as the precision.
+            precision_action (VectorAction): Product with the precision $Q = \Gamma_0^{-1}$ of
+                the reference Gaussian.
+            covariance_action (VectorAction): Product with its covariance $\Gamma_0 = Q^{-1}$.
             size (int): Dimension $n$ of the parameter space.
             num_eigenvalues (int): Number of eigenpairs $k$ to compute.
 
+        Raises:
+            ValueError: If `num_eigenvalues` exceeds `size`, or the algorithm cannot compute that
+                many eigenpairs.
+
         Returns:
             GeneralizedEigenpairs: Eigenpairs with eigenvalues in descending order. A solver may
-                return fewer than `num_eigenvalues` pairs if it detects a lower numerical rank.
+                return fewer than `num_eigenvalues` pairs if it detects a lower numerical rank,
+                and may return eigenvalues that are not positive, see
+                `GeneralizedEigenpairs.retain_eigenvalues_above`.
         """
+        if num_eigenvalues > size:
+            raise ValueError(
+                f"Number of eigenvalues {num_eigenvalues} exceeds the parameter size {size}."
+            )
+        return self._solve(
+            hessian_action, precision_action, covariance_action, size, num_eigenvalues
+        )
+
+    # ----------------------------------------------------------------------------------------------
+    @abstractmethod
+    def _solve(
+        self,
+        hessian_action: VectorAction,
+        precision_action: VectorAction,
+        covariance_action: VectorAction,
+        size: int,
+        num_eigenvalues: int,
+    ) -> GeneralizedEigenpairs:
+        """Compute the eigenpairs, see `solve`. The arguments are validated."""
 
 
 # ==================================================================================================
 @dataclass(frozen=True)
+class LanczosSettings:
+    """Settings for `LanczosSolver`.
+
+    The field constraints are validated on initialization.
+
+    Attributes:
+        tolerance (Real): Relative convergence tolerance of the Ritz values. Applications of
+            $Q$ and $Q^{-1}$ that are only accurate up to the tolerance of an inner iterative
+            solver limit the achievable accuracy, so that tolerance should be tighter. Defaults
+            to `1e-8`.
+        seed (int): Seed of the random starting vector. Defaults to `0`.
+    """
+
+    tolerance: PositiveReal = 1e-8
+    seed: int = 0
+
+
+# ==================================================================================================
 class LanczosSolver(GeneralizedEigensolver):
     r"""Implicitly restarted Lanczos method for the dominant eigenpairs, via ARPACK (Lehoucq,
     Sorensen, Yang, 1998) as wrapped by `scipy.sparse.linalg.eigsh`.
@@ -118,27 +179,27 @@ class LanczosSolver(GeneralizedEigensolver):
     product, so that the eigenvectors are $Q$-orthonormal. Products are computed one at a time and
     sequentially, with a cost of typically a few multiples of `num_eigenvalues` evaluations of each
     action.
-
-    Attributes:
-        tolerance (float): Relative convergence tolerance of the Ritz values. Applications of
-            $Q$ and $Q^{-1}$ that are only accurate up to the tolerance of an inner iterative
-            solver limit the achievable accuracy, so that tolerance should be tighter. Defaults
-            to `1e-8`.
-        seed (int): Seed of the random starting vector. Defaults to `0`.
     """
 
-    tolerance: PositiveFloat = 1e-8
-    seed: int = 0
+    # ----------------------------------------------------------------------------------------------
+    def __init__(self, settings: LanczosSettings | None = None) -> None:
+        """Initialize the solver.
+
+        Args:
+            settings (LanczosSettings | None, optional): Settings. Defaults to `None`, which uses
+                the defaults of `LanczosSettings`.
+        """
+        self._settings = LanczosSettings() if settings is None else settings
 
     # ----------------------------------------------------------------------------------------------
     @override
-    def solve(
+    def _solve(
         self,
         hessian_action: VectorAction,
         precision_action: VectorAction,
         covariance_action: VectorAction,
-        size: PositiveInt,
-        num_eigenvalues: PositiveInt,
+        size: int,
+        num_eigenvalues: int,
     ) -> GeneralizedEigenpairs:
         if num_eigenvalues >= size:
             raise ValueError(
@@ -152,8 +213,8 @@ class LanczosSolver(GeneralizedEigensolver):
             M=sla.LinearOperator(shape, matvec=precision_action, dtype=np.float64),
             Minv=sla.LinearOperator(shape, matvec=covariance_action, dtype=np.float64),
             which="LA",
-            tol=self.tolerance,
-            v0=np.random.default_rng(self.seed).standard_normal(size),
+            tol=float(self._settings.tolerance),
+            v0=np.random.default_rng(self._settings.seed).standard_normal(size),
         )
         descending_order = np.argsort(eigenvalues)[::-1]
         return GeneralizedEigenpairs(
@@ -163,6 +224,22 @@ class LanczosSolver(GeneralizedEigensolver):
 
 # ==================================================================================================
 @dataclass(frozen=True)
+class RandomizedDoublePassSettings:
+    """Settings for `RandomizedDoublePassSolver`.
+
+    The field constraints are validated on initialization.
+
+    Attributes:
+        oversampling (int): Number $p$ of sketch vectors beyond `num_eigenvalues`. Defaults to
+            `10`, the value suggested by Saibaba et al. (2016).
+        seed (int): Seed of the Gaussian sketch. Defaults to `0`.
+    """
+
+    oversampling: NonNegativeInt = 10
+    seed: int = 0
+
+
+# ==================================================================================================
 class RandomizedDoublePassSolver(GeneralizedEigensolver):
     r"""Randomized double-pass algorithm for the dominant eigenpairs (Saibaba, Lee, Kitanidis,
     2016, Algorithm 3; see also `doublePassG` in hIPPYlib, Villa, Petra, Ghattas, 2021).
@@ -178,57 +255,77 @@ class RandomizedDoublePassSolver(GeneralizedEigensolver):
     with $H$. The result is accurate for the eigenvalues that are well separated from the
     discarded tail of the spectrum, so oversampling should be chosen accordingly.
 
-    Deviations: (i) hIPPYlib $Q$-orthonormalizes with modified Gram-Schmidt with
-    re-orthogonalization, which zeroes numerically dependent columns and keeps the full basis
-    width. Here the $Q$-orthonormalization uses an eigendecomposition of the Gram matrix
-    $Y^TQY$, applied twice because forming the Gram matrix squares the condition number of $Y$.
-    Numerically null directions (relative Gram eigenvalue below $10^{-12}$) are dropped, so the
-    basis can have fewer than `num_eigenvalues + oversampling` columns, e.g. if that exceeds the
-    rank of $H$, and fewer than `num_eigenvalues` eigenpairs are then returned. (ii) hIPPYlib
-    offers power iterations on the sketch; this solver always uses a single pass.
+    Deviations: (i) the $Q$-orthonormalization is a strategy, see
+    [`PrecisionOrthonormalizer`][ls_bayesian.lowrank.orthonormalization.PrecisionOrthonormalizer].
+    The default uses the Gram matrix, hIPPYlib's modified Gram-Schmidt is available. Both drop
+    numerically dependent columns of the sketch, where hIPPYlib zeroes them, so the basis can have
+    fewer than `num_eigenvalues + oversampling` columns, e.g. if that exceeds the rank of $H$, and
+    fewer than `num_eigenvalues` eigenpairs are then returned. (ii) hIPPYlib offers power
+    iterations on the sketch; this solver always uses a single pass.
 
-    Attributes:
-        oversampling (int): Number $p$ of sketch vectors beyond `num_eigenvalues`. Defaults to
-            `10`, the value suggested by Saibaba et al. (2016).
-        seed (int): Seed of the Gaussian sketch. Defaults to `0`.
+    The sketch is $Q$-orthonormalized by a
+    [`PrecisionOrthonormalizer`][ls_bayesian.lowrank.orthonormalization.PrecisionOrthonormalizer].
     """
 
-    oversampling: NonNegativeInt = 10
-    seed: int = 0
+    # ----------------------------------------------------------------------------------------------
+    def __init__(
+        self,
+        settings: RandomizedDoublePassSettings | None = None,
+        orthonormalizer: PrecisionOrthonormalizer | None = None,
+    ) -> None:
+        """Initialize the solver.
+
+        Args:
+            settings (RandomizedDoublePassSettings | None, optional): Settings. Defaults to
+                `None`, which uses the defaults of `RandomizedDoublePassSettings`.
+            orthonormalizer (PrecisionOrthonormalizer | None, optional): Strategy of the
+                $Q$-orthonormalization of the sketch. Defaults to `None`, which uses a
+                `GramMatrixOrthonormalizer` with its default settings.
+        """
+        self._settings = RandomizedDoublePassSettings() if settings is None else settings
+        self._orthonormalizer = (
+            GramMatrixOrthonormalizer() if orthonormalizer is None else orthonormalizer
+        )
 
     # ----------------------------------------------------------------------------------------------
     @override
-    def solve(
+    def _solve(
         self,
         hessian_action: VectorAction,
         precision_action: VectorAction,
         covariance_action: VectorAction,
-        size: PositiveInt,
-        num_eigenvalues: PositiveInt,
+        size: int,
+        num_eigenvalues: int,
     ) -> GeneralizedEigenpairs:
-        sketch_size = num_eigenvalues + self.oversampling
-        if sketch_size > size:
-            raise ValueError(
-                f"Sketch size {sketch_size} (num_eigenvalues + oversampling) exceeds the "
-                f"parameter size {size}."
-            )
-        gaussian_matrix = np.random.default_rng(self.seed).standard_normal((size, sketch_size))
-        sketch = _apply_columnwise(
+        gaussian_matrix = _draw_gaussian_sketch(
+            size, num_eigenvalues, self._settings.oversampling, self._settings.seed
+        )
+        sketch = apply_columnwise(
             lambda column: covariance_action(hessian_action(column)), gaussian_matrix
         )
-        basis = _orthonormalize_in_precision_inner_product(sketch, precision_action)
-        basis = _orthonormalize_in_precision_inner_product(basis, precision_action)
-        projected_hessian = basis.T @ _apply_columnwise(hessian_action, basis)
-        projected_hessian = 0.5 * (projected_hessian + projected_hessian.T)
-        eigenvalues, rotation = np.linalg.eigh(projected_hessian)
-        descending_order = np.argsort(eigenvalues)[::-1][:num_eigenvalues]
-        return GeneralizedEigenpairs(
-            eigenvalues[descending_order], basis @ rotation[:, descending_order]
-        )
+        basis = self._orthonormalizer.orthonormalize(sketch, precision_action)
+        projected_hessian = basis.T @ apply_columnwise(hessian_action, basis)
+        return _dominant_eigenpairs_of_projection(projected_hessian, basis, num_eigenvalues)
 
 
 # ==================================================================================================
 @dataclass(frozen=True)
+class RandomizedSinglePassSettings:
+    """Settings for `RandomizedSinglePassSolver`.
+
+    The field constraints are validated on initialization.
+
+    Attributes:
+        oversampling (int): Number $p$ of sketch vectors beyond `num_eigenvalues`. Defaults to
+            `20`, the value used in the algorithm boxes of Saibaba et al. (2016).
+        seed (int): Seed of the Gaussian sketch. Defaults to `0`.
+    """
+
+    oversampling: NonNegativeInt = 20
+    seed: int = 0
+
+
+# ==================================================================================================
 class RandomizedSinglePassSolver(GeneralizedEigensolver):
     r"""Randomized single-pass algorithm for the dominant eigenpairs (Saibaba, Lee, Kitanidis,
     2016, Algorithm 7).
@@ -258,115 +355,86 @@ class RandomizedSinglePassSolver(GeneralizedEigensolver):
     [`RandomizedDoublePassSolver`][ls_bayesian.lowrank.eigensolvers.RandomizedDoublePassSolver]),
     which makes $F$ rectangular. Both solves reduce to the paper's formula otherwise.
 
-    Attributes:
-        oversampling (int): Number $p$ of sketch vectors beyond `num_eigenvalues`. Defaults to
-            `20`, the value used in the algorithm boxes of Saibaba et al. (2016).
-        seed (int): Seed of the Gaussian sketch. Defaults to `0`.
+    The sketch is $Q$-orthonormalized by a
+    [`PrecisionOrthonormalizer`][ls_bayesian.lowrank.orthonormalization.PrecisionOrthonormalizer].
     """
 
-    oversampling: NonNegativeInt = 20
-    seed: int = 0
+    # ----------------------------------------------------------------------------------------------
+    def __init__(
+        self,
+        settings: RandomizedSinglePassSettings | None = None,
+        orthonormalizer: PrecisionOrthonormalizer | None = None,
+    ) -> None:
+        """Initialize the solver.
+
+        Args:
+            settings (RandomizedSinglePassSettings | None, optional): Settings. Defaults to
+                `None`, which uses the defaults of `RandomizedSinglePassSettings`.
+            orthonormalizer (PrecisionOrthonormalizer | None, optional): Strategy of the
+                $Q$-orthonormalization of the sketch. Defaults to `None`, which uses a
+                `GramMatrixOrthonormalizer` with its default settings.
+        """
+        self._settings = RandomizedSinglePassSettings() if settings is None else settings
+        self._orthonormalizer = (
+            GramMatrixOrthonormalizer() if orthonormalizer is None else orthonormalizer
+        )
 
     # ----------------------------------------------------------------------------------------------
     @override
-    def solve(
+    def _solve(
         self,
         hessian_action: VectorAction,
         precision_action: VectorAction,
         covariance_action: VectorAction,
-        size: PositiveInt,
-        num_eigenvalues: PositiveInt,
+        size: int,
+        num_eigenvalues: int,
     ) -> GeneralizedEigenpairs:
-        sketch_size = num_eigenvalues + self.oversampling
-        if sketch_size > size:
-            raise ValueError(
-                f"Sketch size {sketch_size} (num_eigenvalues + oversampling) exceeds the "
-                f"parameter size {size}."
-            )
-        gaussian_matrix = np.random.default_rng(self.seed).standard_normal((size, sketch_size))
-        hessian_sketch = _apply_columnwise(hessian_action, gaussian_matrix)
-        basis = _apply_columnwise(covariance_action, hessian_sketch)
-        basis = _orthonormalize_in_precision_inner_product(basis, precision_action)
-        basis = _orthonormalize_in_precision_inner_product(basis, precision_action)
+        gaussian_matrix = _draw_gaussian_sketch(
+            size, num_eigenvalues, self._settings.oversampling, self._settings.seed
+        )
+        hessian_sketch = apply_columnwise(hessian_action, gaussian_matrix)
+        basis = self._orthonormalizer.orthonormalize(
+            apply_columnwise(covariance_action, hessian_sketch), precision_action
+        )
         sketch_hessian_sketch = gaussian_matrix.T @ hessian_sketch
         sketch_hessian_sketch = 0.5 * (sketch_hessian_sketch + sketch_hessian_sketch.T)
-        sketch_precision_basis = gaussian_matrix.T @ _apply_columnwise(precision_action, basis)
+        sketch_precision_basis = gaussian_matrix.T @ apply_columnwise(precision_action, basis)
         # T = F^+ (Omega^T H Omega) F^{+T}; the second solve returns T^T = T (symmetric input).
         left_solved = np.linalg.lstsq(sketch_precision_basis, sketch_hessian_sketch, rcond=None)[0]
         projected_hessian = np.linalg.lstsq(sketch_precision_basis, left_solved.T, rcond=None)[0]
-        projected_hessian = 0.5 * (projected_hessian + projected_hessian.T)
-        eigenvalues, rotation = np.linalg.eigh(projected_hessian)
-        descending_order = np.argsort(eigenvalues)[::-1][:num_eigenvalues]
-        return GeneralizedEigenpairs(
-            eigenvalues[descending_order], basis @ rotation[:, descending_order]
-        )
+        return _dominant_eigenpairs_of_projection(projected_hessian, basis, num_eigenvalues)
 
 
 # ==================================================================================================
-def compute_generalized_eigenpairs(
-    hessian_action: VectorAction,
-    precision_action: VectorAction,
-    covariance_action: VectorAction,
-    size: PositiveInt,
-    num_eigenvalues: PositiveInt,
-    solver: GeneralizedEigensolver,
-    minimum_eigenvalue: float = 0.0,
-) -> GeneralizedEigenpairs:
-    r"""Compute the dominant eigenpairs of $Hv = \lambda Qv$, discarding non-positive eigenvalues.
-
-    A Gauss-Newton Hessian is positive semi-definite, but numerical errors, or Hessians of
-    rank lower than `num_eigenvalues`, lead to eigenvalues that are zero up to rounding errors,
-    possibly with negative sign. They carry no information on the data and are removed, such that
-    the remaining pairs can be used in a
-    [`LowRankGaussian`][ls_bayesian.lowrank.gaussian.LowRankGaussian].
-
-    Args:
-        hessian_action (VectorAction): Product with the symmetric positive semi-definite Hessian
-            $H$, e.g. Gauss-Newton, in the same (coefficient) space as the precision.
-        precision_action (VectorAction): Product with the precision $Q = \Gamma_0^{-1}$ of the
-            reference Gaussian.
-        covariance_action (VectorAction): Product with its covariance $\Gamma_0 = Q^{-1}$.
-        size (int): Dimension $n$ of the parameter space.
-        num_eigenvalues (int): Number of eigenpairs $k$ to compute.
-        solver (GeneralizedEigensolver): Eigensolver strategy.
-        minimum_eigenvalue (float): Eigenpairs with $\lambda \le$ `minimum_eigenvalue` are
-            discarded. Defaults to `0.0`.
-
-    Returns:
-        GeneralizedEigenpairs: Retained eigenpairs, in descending order of eigenvalues.
-    """
-    if num_eigenvalues > size:
-        raise ValueError(
-            f"Number of eigenvalues {num_eigenvalues} exceeds the parameter size {size}."
-        )
-    eigenpairs = solver.solve(
-        hessian_action, precision_action, covariance_action, size, num_eigenvalues
-    )
-    retained = eigenpairs.eigenvalues > minimum_eigenvalue
-    return GeneralizedEigenpairs(
-        eigenpairs.eigenvalues[retained], eigenpairs.eigenvectors[:, retained]
-    )
-
-
-# ==================================================================================================
-def _apply_columnwise(
-    action: VectorAction, matrix: np.ndarray[tuple[int, int], np.dtype[np.float64]]
+def _draw_gaussian_sketch(
+    size: int, num_eigenvalues: int, oversampling: int, seed: int
 ) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
-    """Apply a vector action to each column of a matrix. The loop is at the boundary to the
-    matrix-free callables, which are defined on single vectors."""
-    return np.column_stack([action(column) for column in matrix.T])
+    """Draw the Gaussian matrix with `num_eigenvalues + oversampling` columns of the randomized
+    solvers.
+
+    Raises:
+        ValueError: If the sketch has more columns than the parameter size.
+    """
+    sketch_size = num_eigenvalues + oversampling
+    if sketch_size > size:
+        raise ValueError(
+            f"Sketch size {sketch_size} (num_eigenvalues + oversampling) exceeds the "
+            f"parameter size {size}."
+        )
+    return np.random.default_rng(seed).standard_normal((size, sketch_size))
 
 
 # --------------------------------------------------------------------------------------------------
-def _orthonormalize_in_precision_inner_product(
-    vectors: np.ndarray[tuple[int, int], np.dtype[np.float64]], precision_action: VectorAction
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
-    r"""Return a basis $Z$ of the span of the columns, with $Z^TQZ = I$.
-
-    With the eigendecomposition $Y^TQY = G\Sigma G^T$, $Z = YG\Sigma^{-1/2}$ for the eigenvalues
-    above `_RELATIVE_RANK_TOLERANCE`, relative to the largest one.
-    """
-    gram_matrix = vectors.T @ _apply_columnwise(precision_action, vectors)
-    gram_eigenvalues, gram_eigenvectors = np.linalg.eigh(0.5 * (gram_matrix + gram_matrix.T))
-    retained = gram_eigenvalues > _RELATIVE_RANK_TOLERANCE * np.max(gram_eigenvalues, initial=0.0)
-    return vectors @ (gram_eigenvectors[:, retained] / np.sqrt(gram_eigenvalues[retained]))
+def _dominant_eigenpairs_of_projection(
+    projected_hessian: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    basis: np.ndarray[tuple[int, int], np.dtype[np.float64]],
+    num_eigenvalues: int,
+) -> GeneralizedEigenpairs:
+    r"""Eigenpairs $(\lambda_i, ZU_i)$ of $T = U\Lambda U^T$ for the `num_eigenvalues` largest
+    eigenvalues, with the $Q$-orthonormal `basis` $Z$ and the (symmetrized) projection
+    $T \approx Z^THZ$."""
+    eigenvalues, rotation = np.linalg.eigh(0.5 * (projected_hessian + projected_hessian.T))
+    descending_order = np.argsort(eigenvalues)[::-1][:num_eigenvalues]
+    return GeneralizedEigenpairs(
+        eigenvalues[descending_order], basis @ rotation[:, descending_order]
+    )
