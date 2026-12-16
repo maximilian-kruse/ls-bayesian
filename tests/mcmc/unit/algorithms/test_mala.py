@@ -1,12 +1,9 @@
-from pathlib import Path
-
 import numpy as np
 import pytest
 from beartype.roar import BeartypeCallHintViolation
 
-from ls_bayesian.common.logging import BaseLogger, LoggerSettings
 from ls_bayesian.mcmc.algorithms.mala import MALAAlgorithm
-from ls_bayesian.mcmc.model import MCMCModel
+from ls_bayesian.mcmc.measures import MCMCModel
 from tests.mcmc import helpers
 
 pytestmark = pytest.mark.unit
@@ -162,48 +159,8 @@ def test_proposal_shape_matches_state() -> None:
 
 
 # ==================================================================================================
-def test_ignores_approximation_when_both_given() -> None:
-    """`MALAAlgorithm` has no way to correct for a mismatch between `reference` and
-    `approximation` (see `PCNAlgorithm`/`PMALAAlgorithm` for the two generalizations that do), so
-    it must silently ignore `approximation` when both are given, using `reference` alone -- not
-    raise, and not silently switch to `approximation` instead."""
-    setup = helpers.create_quadratic_gaussian_setup(seed=0)
-    different_approximation = helpers.DenseGaussianMeasure(
-        np.zeros(helpers.STATE_DIM),
-        helpers.random_spd_matrix(np.random.default_rng(1), helpers.STATE_DIM),
-        seed=2,
-    )
-    reference_only_algorithm = MALAAlgorithm(setup.to_model(), step_width=0.2)
-    both_given_algorithm = MALAAlgorithm(
-        MCMCModel(
-            target=setup.target, reference=setup.reference, approximation=different_approximation
-        ),
-        step_width=0.2,
-    )
-    state = np.random.default_rng(3).standard_normal(helpers.STATE_DIM)
-
-    reference_only_proposal = reference_only_algorithm._create_proposal(
-        state, np.random.default_rng(4)
-    )
-    both_given_proposal = both_given_algorithm._create_proposal(state, np.random.default_rng(4))
-
-    np.testing.assert_allclose(both_given_proposal, reference_only_proposal, rtol=1e-12)
 
 
-# --------------------------------------------------------------------------------------------------
-def test_logs_info_when_approximation_given_and_ignored(tmp_path: Path) -> None:
-    setup = helpers.create_quadratic_gaussian_setup(seed=0)
-    logfile_path = tmp_path / "mala.log"
-    logger_settings = LoggerSettings(print_to_console=False, logfile_path=logfile_path)
-    model = MCMCModel(target=setup.target, reference=setup.reference, approximation=setup.reference)
-
-    with BaseLogger(logger_settings, prefix="mala") as logger:
-        MALAAlgorithm(model, step_width=0.2, logger=logger)
-
-    assert "ignored" in logfile_path.read_text()
-
-
-# --------------------------------------------------------------------------------------------------
 def test_rejects_non_differentiable_target() -> None:
     reference = helpers.DenseGaussianMeasure(
         np.zeros(helpers.STATE_DIM), np.eye(helpers.STATE_DIM), seed=0
@@ -212,3 +169,71 @@ def test_rejects_non_differentiable_target() -> None:
 
     with pytest.raises(ValueError, match="DifferentiableTargetMeasure"):
         MALAAlgorithm(model, step_width=0.2)
+
+
+# ==================================================================================================
+def test_preconditioner_equal_to_the_reference_matches_plain_mala() -> None:
+    """A separate preconditioner object with $\\overline K = C$ (Beskos et al.'s Remark 3.8) takes
+    the general path with $P = K^{-1} - C^{-1} \\approx 0$ and must equal the plain $P = 0$ path."""
+    setup = helpers.create_quadratic_gaussian_setup(seed=30)
+    step_width = 0.33
+    fixed = helpers.dense_preconditioner(setup.reference.covariance_matrix)
+    mala = MALAAlgorithm(setup.to_model(), step_width)
+    preconditioned = MALAAlgorithm(setup.to_model(), step_width, fixed)
+    state = np.random.default_rng(31).standard_normal(helpers.STATE_DIM)
+    other = np.random.default_rng(33).standard_normal(helpers.STATE_DIM)
+
+    np.testing.assert_allclose(
+        preconditioned._create_proposal(state, np.random.default_rng(32)),
+        mala._create_proposal(state, np.random.default_rng(32)),
+        rtol=1e-12,
+    )
+    np.testing.assert_allclose(
+        preconditioned._evaluate_acceptance_probability(state, other),
+        mala._evaluate_acceptance_probability(state, other),
+        rtol=1e-12,
+    )
+
+
+# ==================================================================================================
+def test_acceptance_matches_exact_density_ratio_with_a_distinct_preconditioner() -> None:
+    """Detailed-balance check with a fixed $\\overline K$ genuinely different from the reference
+    covariance: the log acceptance ratio equals that of the exact density ratio."""
+    dim = helpers.STATE_DIM
+    rng = np.random.default_rng(20)
+    covariance = helpers.random_spd_matrix(rng, dim)
+    precision = np.linalg.inv(covariance)
+    k_covariance = helpers.random_spd_matrix(rng, dim)
+    reference = helpers.DenseGaussianMeasure(np.zeros(dim), covariance, seed=22)
+    hessian = helpers.random_spd_matrix(rng, dim)
+    minimizer = rng.standard_normal(dim)
+    target = helpers.QuadraticTargetMeasure(hessian, minimizer)
+    step_width = 0.29
+    model = MCMCModel(target=target, reference=reference)
+    fixed = helpers.dense_preconditioner(k_covariance)
+    u, v = rng.standard_normal(dim), rng.standard_normal(dim)
+
+    def log_pi(state: np.ndarray) -> float:
+        difference = state - minimizer
+        return -(0.5 * difference @ hessian @ difference) - 0.5 * state @ precision @ state
+
+    transition_precision = np.linalg.inv(
+        (np.sqrt(8 * step_width) / (2 + step_width)) ** 2 * k_covariance
+    )
+    drift_coefficient = 2 * step_width / (2 + step_width)
+
+    def log_q(to_state: np.ndarray, from_state: np.ndarray) -> float:
+        score = hessian @ (from_state - minimizer) + precision @ from_state
+        difference = to_state - (from_state - drift_coefficient * (k_covariance @ score))
+        return -0.5 * difference @ transition_precision @ difference
+
+    expected = (log_pi(v) + log_q(u, v)) - (log_pi(u) + log_q(v, u))
+    forward = MALAAlgorithm(model, step_width, fixed)
+    reverse = MALAAlgorithm(model, step_width, fixed)
+
+    np.testing.assert_allclose(
+        np.log(forward._evaluate_acceptance_probability(u, v))
+        - np.log(reverse._evaluate_acceptance_probability(v, u)),
+        expected,
+        rtol=1e-9,
+    )

@@ -1,12 +1,9 @@
-from pathlib import Path
-
 import numpy as np
 import pytest
 from beartype.roar import BeartypeCallHintViolation
 
-from ls_bayesian.common.logging import BaseLogger, LoggerSettings
 from ls_bayesian.mcmc.algorithms.pcn import PCNAlgorithm
-from ls_bayesian.mcmc.model import MCMCModel
+from ls_bayesian.mcmc.measures import MCMCModel
 from tests.mcmc import helpers
 
 pytestmark = pytest.mark.unit
@@ -18,11 +15,11 @@ _DENSE_LINALG_RTOL = 1e-9
 
 # ==================================================================================================
 def test_acceptance_probability_matches_exact_density_ratio_with_generalized_proposal() -> None:
-    """Detailed-balance check with a genuinely different `approximation` ($\\nu \\neq \\mu_0$): the
+    """Detailed-balance check with a genuinely different `proposal` ($\\nu \\neq \\mu_0$): the
     MH exponent implemented by `_evaluate_acceptance_probability` must equal `[log pi(v) +
     log q(u|v)] - [log pi(u) + log q(v|u)]` for the *actual* target density `pi` (relative to
     `mu_0`, computed independently here with dense NumPy) and the transition kernel `q`
-    drawn from `approximation` -- i.e. generalized pCN must actually sample `mu`, not merely be
+    drawn from `proposal` -- i.e. generalized pCN must actually sample `mu`, not merely be
     self-consistent with whatever correction it computes."""
     dim = helpers.STATE_DIM
     rng = np.random.default_rng(60)
@@ -36,8 +33,8 @@ def test_acceptance_probability_matches_exact_density_ratio_with_generalized_pro
     minimizer = rng.standard_normal(dim)
     target = helpers.QuadraticTargetMeasure(hessian, minimizer)
     step_width = 0.4
-    model = MCMCModel(target=target, reference=reference, approximation=approximation)
-    algorithm_under_test = PCNAlgorithm(model, step_width)
+    model = MCMCModel(target=target, reference=reference)
+    algorithm_under_test = PCNAlgorithm(model, step_width, approximation)
 
     u = rng.standard_normal(dim)
     v = rng.standard_normal(dim)
@@ -61,7 +58,7 @@ def test_acceptance_probability_matches_exact_density_ratio_with_generalized_pro
     expected_exponent = (log_pi(v) + log_q(u, v)) - (log_pi(u) + log_q(v, u))
 
     acceptance_u_to_v = algorithm_under_test._evaluate_acceptance_probability(u, v)
-    algorithm_under_test_reverse = PCNAlgorithm(model, step_width)
+    algorithm_under_test_reverse = PCNAlgorithm(model, step_width, approximation)
     acceptance_v_to_u = algorithm_under_test_reverse._evaluate_acceptance_probability(v, u)
 
     np.testing.assert_allclose(
@@ -92,8 +89,8 @@ def test_acceptance_probability_matches_exact_density_ratio_with_noncentered_ref
     minimizer = rng.standard_normal(dim)
     target = helpers.QuadraticTargetMeasure(hessian, minimizer)
     step_width = 0.4
-    model = MCMCModel(target=target, reference=reference, approximation=approximation)
-    algorithm_under_test = PCNAlgorithm(model, step_width)
+    model = MCMCModel(target=target, reference=reference)
+    algorithm_under_test = PCNAlgorithm(model, step_width, approximation)
 
     u = rng.standard_normal(dim)
     v = rng.standard_normal(dim)
@@ -118,7 +115,7 @@ def test_acceptance_probability_matches_exact_density_ratio_with_noncentered_ref
     expected_exponent = (log_pi(v) + log_q(u, v)) - (log_pi(u) + log_q(v, u))
 
     acceptance_u_to_v = algorithm_under_test._evaluate_acceptance_probability(u, v)
-    algorithm_under_test_reverse = PCNAlgorithm(model, step_width)
+    algorithm_under_test_reverse = PCNAlgorithm(model, step_width, approximation)
     acceptance_v_to_u = algorithm_under_test_reverse._evaluate_acceptance_probability(v, u)
 
     np.testing.assert_allclose(
@@ -130,7 +127,7 @@ def test_acceptance_probability_matches_exact_density_ratio_with_noncentered_ref
 
 # ==================================================================================================
 def test_generalized_potential_reduces_to_target_cost_when_correction_is_zero() -> None:
-    """With `approximation=None` (the default), `Phi_nu` must equal `Phi` exactly -- the
+    """With `proposal=None` (the default), `Phi_nu` must equal `Phi` exactly -- the
     classical-pCN fallback."""
     setup = helpers.create_quadratic_gaussian_setup(seed=70)
     algorithm_under_test = PCNAlgorithm(setup.to_model(), step_width=0.5)
@@ -142,26 +139,8 @@ def test_generalized_potential_reduces_to_target_cost_when_correction_is_zero() 
 
 
 # ==================================================================================================
-def test_logs_info_when_both_reference_and_approximation_given(tmp_path: Path) -> None:
-    setup = helpers.create_quadratic_gaussian_setup(seed=70)
-    approximation = helpers.DenseGaussianMeasure(
-        np.random.default_rng(72).standard_normal(helpers.STATE_DIM),
-        helpers.random_spd_matrix(np.random.default_rng(73), helpers.STATE_DIM),
-        seed=74,
-    )
-    logfile_path = tmp_path / "pcn.log"
-    logger_settings = LoggerSettings(print_to_console=False, logfile_path=logfile_path)
-    model = MCMCModel(target=setup.target, reference=setup.reference, approximation=approximation)
-
-    with BaseLogger(logger_settings, prefix="pcn") as logger:
-        PCNAlgorithm(model, step_width=0.5, logger=logger)
-
-    assert "approximation" in logfile_path.read_text()
-
-
-# ==================================================================================================
 def test_target_cost_evaluated_once_per_step_regardless_of_accept_reject_history() -> None:
-    """Same caching contract as `MALAAlgorithm`/`PMALAAlgorithm`: N manually-driven steps must
+    """Same caching contract as `MALAAlgorithm`: N manually-driven steps must
     evaluate the target's cost exactly N+1 times, never re-evaluating a state already in cache --
     including across a rejected step, where the (unchanged) current state's potential must be
     reused rather than recomputed."""

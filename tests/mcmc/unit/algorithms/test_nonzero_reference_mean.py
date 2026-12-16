@@ -1,13 +1,10 @@
 import numpy as np
 import pytest
 
-from ls_bayesian.mcmc.algorithms.mhmc import MHMCAlgorithm
-from ls_bayesian.mcmc.algorithms.mmala import MMALAAlgorithm
-from ls_bayesian.mcmc.algorithms.phmc import PHMCAlgorithm
-from ls_bayesian.mcmc.algorithms.pmala import PMALAAlgorithm
-from ls_bayesian.mcmc.model import MCMCModel
+from ls_bayesian.mcmc.algorithms.hmc import HMCAlgorithm
+from ls_bayesian.mcmc.algorithms.mala import MALAAlgorithm
+from ls_bayesian.mcmc.measures import MCMCModel
 from tests.mcmc import helpers
-from tests.mcmc.unit.algorithms.test_mmala import _Varying
 
 pytestmark = pytest.mark.unit
 
@@ -26,23 +23,21 @@ def _setup(seed: int):
     model = MCMCModel(
         target=helpers.QuadraticTargetMeasure(hessian, minimizer),
         reference=reference,
-        approximation=helpers.DenseGaussianMeasure(np.zeros(DIM), covariance, seed=seed + 2),
     )
+    fixed = helpers.dense_preconditioner(covariance)
     posterior_covariance = np.linalg.inv(hessian + precision)
     posterior_mean = posterior_covariance @ (hessian @ minimizer + precision @ MEAN)
-    return covariance, model, posterior_mean, posterior_covariance
+    return model, fixed, posterior_mean, posterior_covariance
 
 
 # ==================================================================================================
-@pytest.mark.parametrize("name", ["pmala", "phmc", "mmala", "mhmc"])
+@pytest.mark.parametrize("name", ["mala", "preconditioned_mala", "hmc"])
 def test_samples_the_posterior_for_a_reference_with_nonzero_mean(name: str) -> None:
-    covariance, model, posterior_mean, posterior_covariance = _setup(200)
-    preconditioner = _Varying(covariance, seed=201, strength=0.8)
+    model, fixed, posterior_mean, posterior_covariance = _setup(200)
     algorithm = {
-        "pmala": lambda: PMALAAlgorithm(model, 0.6),
-        "phmc": lambda: PHMCAlgorithm(model, 0.5, 3, 0.2),
-        "mmala": lambda: MMALAAlgorithm(model, 0.6, preconditioner),
-        "mhmc": lambda: MHMCAlgorithm(model, 0.5, 3, preconditioner, jitter=0.2),
+        "mala": lambda: MALAAlgorithm(model, 0.6),
+        "preconditioned_mala": lambda: MALAAlgorithm(model, 0.6, fixed),
+        "hmc": lambda: HMCAlgorithm(model, 0.5, 3, fixed, jitter=0.2),
     }[name]()
     rng = np.random.default_rng(202)
     state = posterior_mean.copy()

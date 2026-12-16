@@ -97,9 +97,9 @@ MALA_RESULT_EXPRESSIONS = {
     ),
 }
 # `plain` above and `mala` here use the identical test problem, seeds, and step width, and
-# PMALAAlgorithm with approximation=reference is proven to reduce exactly to MALAAlgorithm
-# (test_pmala.py::test_collapses_to_mala_algorithm_when_preconditioner_and_reference_equal_prior),
-# so these match PMALA_REFERENCE_VALUES' "plain_*" entries exactly.
+# MALAAlgorithm with preconditioner=reference reduces exactly to plain MALAAlgorithm
+# (test_mala.py::test_preconditioner_equal_to_the_reference_matches_plain_mala), so these match
+# PMALA_REFERENCE_VALUES' "plain_*" entries exactly.
 MALA_REFERENCE_VALUES = {
     "acceptance_rate": PMALA_REFERENCE_VALUES["plain_acceptance_rate"],
     "mean_error_norm": PMALA_REFERENCE_VALUES["plain_mean_error_norm"],

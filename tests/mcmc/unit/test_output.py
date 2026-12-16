@@ -78,7 +78,7 @@ def test_batch_mean_statistic_rejects_non_positive_batch_size() -> None:
 
 # ==================================================================================================
 def test_mcmc_output_records_statistic_value_not_raw_qoi() -> None:
-    output_under_test = MCMCOutput(ComponentQoI(0), RunningMeanStatistic())
+    output_under_test = build(ComponentQoI(0), RunningMeanStatistic())
 
     output_under_test.update(np.array([2.0]), accepted=True)
     output_under_test.update(np.array([4.0]), accepted=True)
@@ -90,7 +90,7 @@ def test_mcmc_output_records_statistic_value_not_raw_qoi() -> None:
 
 # --------------------------------------------------------------------------------------------------
 def test_mcmc_output_all_values_does_not_alias_internal_state() -> None:
-    output_under_test = MCMCOutput(ComponentQoI(0), IdentityStatistic())
+    output_under_test = build(ComponentQoI(0), IdentityStatistic())
     output_under_test.update(np.array([1.0]), accepted=True)
 
     first_read = output_under_test.all_values
@@ -98,18 +98,6 @@ def test_mcmc_output_all_values_does_not_alias_internal_state() -> None:
 
     assert output_under_test.value == 1.0
     np.testing.assert_allclose(output_under_test.all_values, [1.0])
-
-
-# ==================================================================================================
-def test_mcmc_output_rejects_log_true_without_str_id() -> None:
-    with pytest.raises(ValueError, match="str_id"):
-        MCMCOutput(ComponentQoI(0), IdentityStatistic(), str_format="<+12.3e", log=True)
-
-
-# --------------------------------------------------------------------------------------------------
-def test_mcmc_output_rejects_log_true_without_str_format() -> None:
-    with pytest.raises(ValueError, match="str_format"):
-        MCMCOutput(ComponentQoI(0), IdentityStatistic(), str_id="foo", log=True)
 
 
 # ==================================================================================================
@@ -141,8 +129,9 @@ def test_build_widens_str_format_for_long_names() -> None:
     assert output_under_test.str_format == "<+18.3e"
 
 
-# --------------------------------------------------------------------------------------------------
-def test_build_output_is_always_logged() -> None:
-    output_under_test = build(AcceptanceQoI(), IdentityStatistic())
+# ==================================================================================================
+def test_mcmc_output_keeps_the_given_column_label_and_format() -> None:
+    output_under_test = MCMCOutput(ComponentQoI(0), IdentityStatistic(), "x0", "<+8.2e")
 
-    assert output_under_test.log
+    assert output_under_test.str_id == "x0"
+    assert output_under_test.str_format == "<+8.2e"

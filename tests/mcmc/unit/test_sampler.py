@@ -5,7 +5,7 @@ import pytest
 from beartype.roar import BeartypeCallHintViolation
 
 from ls_bayesian.common.logging import BaseLogger, LoggerSettings
-from ls_bayesian.mcmc.output import AcceptanceQoI, IdentityStatistic, MCMCOutput
+from ls_bayesian.mcmc.output import AcceptanceQoI, IdentityStatistic, build
 from ls_bayesian.mcmc.sampler import Sampler, SamplerSettings
 from ls_bayesian.mcmc.storage import NumpyStorage
 from tests.mcmc import helpers
@@ -46,7 +46,7 @@ def test_run_calls_storage_store_only_at_store_interval() -> None:
 # ==================================================================================================
 def test_run_updates_every_output_every_iteration_regardless_of_intervals() -> None:
     algorithm_under_test = helpers.FakeMCMCAlgorithm(acceptance_probability=1.0)
-    output_under_test = MCMCOutput(AcceptanceQoI(), IdentityStatistic())
+    output_under_test = build(AcceptanceQoI(), IdentityStatistic())
     settings = SamplerSettings(num_samples=5, store_interval=5, log_interval=5)
     sampler_under_test = Sampler(algorithm_under_test, outputs=[output_under_test])
 
@@ -113,23 +113,10 @@ def test_run_with_num_samples_one_never_calls_compute_step() -> None:
 
 
 # ==================================================================================================
-def test_run_rejects_store_interval_exceeding_num_samples() -> None:
-    algorithm_under_test = helpers.FakeMCMCAlgorithm(acceptance_probability=1.0)
-    settings = SamplerSettings(num_samples=3, store_interval=4)
-    sampler_under_test = Sampler(algorithm_under_test)
-
-    with pytest.raises(ValueError, match="store_interval"):
-        sampler_under_test.run(np.zeros(1), settings)
-
-
-# --------------------------------------------------------------------------------------------------
-def test_run_rejects_log_interval_exceeding_num_samples() -> None:
-    algorithm_under_test = helpers.FakeMCMCAlgorithm(acceptance_probability=1.0)
-    settings = SamplerSettings(num_samples=3, log_interval=4)
-    sampler_under_test = Sampler(algorithm_under_test)
-
-    with pytest.raises(ValueError, match="log_interval"):
-        sampler_under_test.run(np.zeros(1), settings)
+@pytest.mark.parametrize("name", ["store_interval", "log_interval"])
+def test_settings_reject_interval_exceeding_num_samples(name: str) -> None:
+    with pytest.raises(ValueError, match=name):
+        SamplerSettings(num_samples=3, **{name: 4})
 
 
 # ==================================================================================================

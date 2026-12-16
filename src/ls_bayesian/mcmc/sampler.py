@@ -16,6 +16,7 @@ from beartype.vale import Is
 
 from ls_bayesian.common.logging import BaseLogger
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
+from ls_bayesian.mcmc.measures import Vector
 from ls_bayesian.mcmc.output import MCMCOutput
 from ls_bayesian.mcmc.storage import MCMCStorage
 
@@ -31,7 +32,8 @@ _TIME_COLUMN_WIDTH = 12
 class SamplerSettings:
     """Settings for an MCMC sampling run.
 
-    The field constraints are validated on initialization.
+    The field constraints are validated on initialization; the intervals must not exceed
+    `num_samples`.
 
     Attributes:
         num_samples (int): Number of states to generate, including the initial state.
@@ -44,6 +46,19 @@ class SamplerSettings:
     num_samples: Annotated[int, Is[lambda x: x > 0]]
     store_interval: Annotated[int, Is[lambda x: x > 0]] = 1
     log_interval: Annotated[int, Is[lambda x: x > 0]] = 1
+
+    def __post_init__(self) -> None:
+        """Check that the intervals do not exceed `num_samples`.
+
+        Raises:
+            ValueError: If `store_interval` or `log_interval` exceeds `num_samples`.
+        """
+        for name in ("store_interval", "log_interval"):
+            if getattr(self, name) > self.num_samples:
+                raise ValueError(
+                    f"{name} ({getattr(self, name)}) must not exceed num_samples "
+                    f"({self.num_samples})."
+                )
 
 
 # ==================================================================================================
@@ -84,7 +99,7 @@ class Sampler:
     # ----------------------------------------------------------------------------------------------
     def run(
         self,
-        initial_state: np.ndarray[tuple[int], np.dtype[np.float64]],
+        initial_state: Vector,
         settings: SamplerSettings,
         seed: int = 0,
     ) -> None:
@@ -96,16 +111,11 @@ class Sampler:
         so no sample buffered but not yet written to a backing store is lost.
 
         Args:
-            initial_state (np.ndarray[tuple[int], np.dtype[np.float64]]): State the chain starts
+            initial_state (Vector): State the chain starts
                 from.
             settings (SamplerSettings): Settings for the run.
             seed (int, optional): Seed for the chain's random number generator. Defaults to `0`.
-
-        Raises:
-            ValueError: If `settings.store_interval` or `settings.log_interval` exceeds
-                `settings.num_samples`.
         """
-        self._validate_settings(settings)
         rng = np.random.default_rng(seed=seed)
         current_state = np.asarray(initial_state, dtype=np.float64)
         start_time = time.monotonic()
@@ -122,25 +132,10 @@ class Sampler:
                 self._storage.flush()
 
     # ----------------------------------------------------------------------------------------------
-    @staticmethod
-    def _validate_settings(settings: SamplerSettings) -> None:
-        """Raise if a logging/storage interval exceeds the number of samples to generate."""
-        if settings.store_interval > settings.num_samples:
-            raise ValueError(
-                f"store_interval ({settings.store_interval}) must not exceed num_samples "
-                f"({settings.num_samples})."
-            )
-        if settings.log_interval > settings.num_samples:
-            raise ValueError(
-                f"log_interval ({settings.log_interval}) must not exceed num_samples "
-                f"({settings.num_samples})."
-            )
-
-    # ----------------------------------------------------------------------------------------------
     def _dispatch(
         self,
         iteration: int,
-        state: np.ndarray[tuple[int], np.dtype[np.float64]],
+        state: Vector,
         accepted: bool,
         settings: SamplerSettings,
         start_time: float,
@@ -150,32 +145,25 @@ class Sampler:
             output.update(state, accepted)
         if self._storage is not None and iteration % settings.store_interval == 0:
             self._storage.store(state)
-        if iteration % settings.log_interval == 0:
+        if self._logger is not None and iteration % settings.log_interval == 0:
             if iteration == 0:
                 self._log_header()
             self._log_iteration(iteration, time.monotonic() - start_time)
 
     # ----------------------------------------------------------------------------------------------
     def _log_header(self) -> None:
-        """Log the column header for iteration-by-iteration progress reports. No-op if
-        `self._logger` is `None`."""
-        if self._logger is None:
-            return
+        """Log the column header for iteration-by-iteration progress reports."""
         header = f"{'Iteration':>{_ITERATION_COLUMN_WIDTH}} {'Time [s]':>{_TIME_COLUMN_WIDTH}} "
-        header += " ".join(output.str_id for output in self._outputs if output.log)
+        header += " ".join(output.str_id for output in self._outputs)
         self._logger.info(header)
         self._logger.info("-" * len(header))
 
     # ----------------------------------------------------------------------------------------------
     def _log_iteration(self, iteration: int, elapsed_time_seconds: float) -> None:
-        """Log one row of iteration-by-iteration progress. No-op if `self._logger` is `None`."""
-        if self._logger is None:
-            return
+        """Log one row of iteration-by-iteration progress."""
         row = (
             f"{iteration:>{_ITERATION_COLUMN_WIDTH}d} "
             f"{elapsed_time_seconds:>{_TIME_COLUMN_WIDTH}.3f} "
         )
-        row += " ".join(
-            f"{output.value:{output.str_format}}" for output in self._outputs if output.log
-        )
+        row += " ".join(f"{output.value:{output.str_format}}" for output in self._outputs)
         self._logger.info(row)

@@ -10,9 +10,12 @@ from typing import override
 import numpy as np
 
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
-from ls_bayesian.mcmc.algorithms.mmala import LocalGaussian
-from ls_bayesian.mcmc.measures import DifferentiableTargetMeasure, GaussianMeasure, TargetMeasure
-from ls_bayesian.mcmc.model import MCMCModel
+from ls_bayesian.mcmc.measures import (
+    DifferentiableTargetMeasure,
+    GaussianMeasure,
+    MCMCModel,
+    TargetMeasure,
+)
 from ls_bayesian.mcmc.storage import MCMCStorage
 from tests import notebook_helpers
 
@@ -46,50 +49,6 @@ def generate_ar1_chain(
 
 
 # --------------------------------------------------------------------------------------------------
-def reference_effective_sample_size(chains: np.ndarray) -> float:
-    """Effective sample size of `chains` (shape `(num_chains, num_draws)`), by a plain loop port of
-    the algorithm of `arviz.ess(method="mean")` (Vehtari et al., 2021), as independent reference."""
-    num_chains, num_draws = chains.shape
-    centered = chains - chains.mean(axis=1, keepdims=True)
-    autocovariance = np.stack(
-        [
-            [(c[: num_draws - lag] * c[lag:]).sum() / num_draws for lag in range(num_draws)]
-            for c in centered
-        ]
-    )
-    mean_variance = np.mean(autocovariance[:, 0]) * num_draws / (num_draws - 1.0)
-    variance_plus = mean_variance * (num_draws - 1.0) / num_draws
-    if num_chains > 1:
-        variance_plus += np.var(chains.mean(axis=1), ddof=1)
-    rho = np.zeros(num_draws)
-    rho_even = 1.0
-    rho[0] = rho_even
-    rho_odd = 1.0 - (mean_variance - np.mean(autocovariance[:, 1])) / variance_plus
-    rho[1] = rho_odd
-    t = 1
-    while t < (num_draws - 3) and (rho_even + rho_odd) > 0.0:
-        rho_even = 1.0 - (mean_variance - np.mean(autocovariance[:, t + 1])) / variance_plus
-        rho_odd = 1.0 - (mean_variance - np.mean(autocovariance[:, t + 2])) / variance_plus
-        if (rho_even + rho_odd) >= 0:
-            rho[t + 1] = rho_even
-            rho[t + 2] = rho_odd
-        t += 2
-    max_t = t - 2
-    if rho_even > 0:
-        rho[max_t + 1] = rho_even
-    t = 1
-    while t <= max_t - 2:
-        if (rho[t + 1] + rho[t + 2]) > (rho[t - 1] + rho[t]):
-            rho[t + 1] = (rho[t - 1] + rho[t]) / 2.0
-            rho[t + 2] = rho[t + 1]
-        t += 2
-    total = num_chains * num_draws
-    tau = -1.0 + 2.0 * np.sum(rho[: max_t + 1]) + np.sum(rho[max_t + 1 : max_t + 2])
-    tau = max(tau, 1 / np.log10(total))
-    return total / tau
-
-
-# --------------------------------------------------------------------------------------------------
 def gaussian_posterior_moments(
     hessian: np.ndarray, minimizer: np.ndarray, prior_covariance: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -108,18 +67,14 @@ def gaussian_posterior_moments(
 # ==================================================================================================
 class DenseGaussianMeasure(GaussianMeasure):
     r"""Dense Gaussian measure $\mathcal N(\bar u, C)$, so the same object can play the
-    classical-prior, generalized-pCN-proposal, or PMALA-preconditioner/reference role in tests."""
+    reference or generalized-pCN-proposal role in tests."""
 
     def __init__(
         self,
         mean_vector: np.ndarray,
         covariance_matrix: np.ndarray,
         seed: int,
-        reference_covariance: np.ndarray | None = None,
     ) -> None:
-        self.reference_precision = np.linalg.inv(
-            covariance_matrix if reference_covariance is None else reference_covariance
-        )
         self.mean_vector = mean_vector
         self.covariance_matrix = covariance_matrix
         self.precision_matrix = np.linalg.inv(covariance_matrix)
@@ -150,15 +105,6 @@ class DenseGaussianMeasure(GaussianMeasure):
     @override
     def apply_precision_operator(self, vector: np.ndarray) -> np.ndarray:
         return self.precision_matrix @ vector
-
-    @override
-    def compute_drift(
-        self, state: np.ndarray, gradient: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Dense $g = (I - KC^{-1})u - K\\nabla\\Phi$ and $C^{-1}g$; $C = K$ unless a
-        `reference_covariance` is given."""
-        drift = state - self.covariance_matrix @ (self.reference_precision @ state + gradient)
-        return drift, self.reference_precision @ drift
 
     def generate_random_increment(self) -> np.ndarray:
         """Draw one i.i.d. standard normal vector of `random_vector_size`, from this instance's
@@ -193,8 +139,7 @@ class QuadraticTargetMeasure(DifferentiableTargetMeasure):
 @dataclass
 class QuadraticGaussianSetup:
     """A quadratic target combined with a centered dense Gaussian reference, shared across
-    multiple test files. `reference` is a fully-capable `GaussianMeasure`, so `to_model()` (with
-    `approximation` left `None`) suffices for the classical/plain fallback of every algorithm."""
+    multiple test files."""
 
     target: QuadraticTargetMeasure
     reference: DenseGaussianMeasure
@@ -202,10 +147,9 @@ class QuadraticGaussianSetup:
     minimizer: np.ndarray
     covariance: np.ndarray
 
-    def to_model(self, approximation: GaussianMeasure | None = None) -> MCMCModel:
-        """Build an `MCMCModel` from this setup's `target`/`reference`, optionally overriding
-        `approximation`."""
-        return MCMCModel(target=self.target, reference=self.reference, approximation=approximation)
+    def to_model(self) -> MCMCModel:
+        """Build an `MCMCModel` from this setup's `target` and `reference`."""
+        return MCMCModel(target=self.target, reference=self.reference)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -325,10 +269,6 @@ class FailingAfterNStepsAlgorithm(MCMCAlgorithm):
     ) -> float:
         return 1.0
 
-    @override
-    def _update_cache(self, accepted: bool) -> None:
-        pass
-
 
 # ==================================================================================================
 class RecordingStorage(MCMCStorage):
@@ -363,42 +303,6 @@ NOTEBOOK_EXECUTION_TIMEOUT_SECONDS = 120
 
 
 # ==================================================================================================
-class DenseLocalGaussian(LocalGaussian):
-    """A dense `LocalGaussian` $\\mathcal N(0, K)$ with $K^{-1}$ given; the reference covariance is
-    needed for $\\log\\det(K^{-1}C)$."""
-
-    def __init__(self, precision: np.ndarray, reference_covariance: np.ndarray) -> None:
-        self._precision = precision
-        self._covariance = np.linalg.inv(precision)
-        self._factor = np.linalg.cholesky(self._covariance)
-        self._log_det = float(np.linalg.slogdet(precision @ reference_covariance)[1])
-        self._reference_precision = np.linalg.inv(reference_covariance)
-
-    @property
-    @override
-    def random_vector_size(self) -> int:
-        return self._precision.shape[0]
-
-    @property
-    @override
-    def log_determinant_ratio(self) -> float:
-        return self._log_det
-
-    @override
-    def apply_covariance_operator(self, vector: np.ndarray) -> np.ndarray:
-        return self._covariance @ vector
-
-    @override
-    def apply_precision_operator(self, vector: np.ndarray) -> np.ndarray:
-        return self._precision @ vector
-
-    @override
-    def apply_covariance_factorization(self, random_vector: np.ndarray) -> np.ndarray:
-        return self._factor @ random_vector
-
-    @override
-    def compute_drift(
-        self, state: np.ndarray, gradient: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
-        drift = state - self._covariance @ (self._reference_precision @ state + gradient)
-        return drift, self._reference_precision @ drift
+def dense_preconditioner(covariance: np.ndarray) -> DenseGaussianMeasure:
+    r"""The fixed dense preconditioner $\overline K$ = `covariance`, with zero mean."""
+    return DenseGaussianMeasure(np.zeros(covariance.shape[0]), covariance, seed=0)

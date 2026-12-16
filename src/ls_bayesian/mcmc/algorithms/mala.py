@@ -1,7 +1,7 @@
-r"""Preconditioned Crank-Nicolson Langevin (pCNL / MALA) sampler.
+r"""Function-space MALA (pCNL), optionally preconditioned by a fixed Gaussian.
 
 Classes:
-    MALAAlgorithm: pCNL / MALA sampler.
+    MALAAlgorithm: pCNL / MALA sampler, plain or preconditioned.
 """
 
 from dataclasses import dataclass
@@ -11,68 +11,79 @@ from typing import Annotated, override
 import numpy as np
 from beartype.vale import Is
 
-from ls_bayesian.common.logging import BaseLogger
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
-from ls_bayesian.mcmc.measures import DifferentiableTargetMeasure
-from ls_bayesian.mcmc.model import MCMCModel
+from ls_bayesian.mcmc.measures import (
+    DifferentiableTargetMeasure,
+    GaussianMeasure,
+    MCMCModel,
+    Vector,
+)
+from ls_bayesian.mcmc.preconditioning import Preconditioning
 
 
 # ==================================================================================================
 @dataclass(frozen=True)
 class _MALAStateCache:
-    r"""Quantities at a cached state, so `compute_step` does not re-evaluate the potential,
-    gradient, and covariance action for the same state.
+    r"""Quantities at a cached state, so `compute_step` does not re-evaluate the potential and
+    gradient for the same state.
 
     Attributes:
-        potential (float): $\Phi(u)$ at the cached state.
-        gradient (np.ndarray[tuple[int], np.dtype[np.float64]]): $\nabla\Phi(u)$ at the cached
-            state.
-        covariance_gradient_action (np.ndarray[tuple[int], np.dtype[np.float64]]): $C\nabla\Phi(u)$
-            at the cached state.
+        potential (float): $\Phi(u)$.
+        drift (Vector): $g(u) = (u - \bar m) - \overline K s(u)$.
+        precision_drift (Vector): $\overline K^{-1}g(u)$.
     """
 
     potential: float
-    gradient: np.ndarray[tuple[int], np.dtype[np.float64]]
-    covariance_gradient_action: np.ndarray[tuple[int], np.dtype[np.float64]]
+    drift: Vector
+    precision_drift: Vector
 
 
 # ==================================================================================================
-class MALAAlgorithm(MCMCAlgorithm):
-    r"""Preconditioned Crank-Nicolson Langevin (pCNL / MALA) sampler.
+class MALAAlgorithm(MCMCAlgorithm[_MALAStateCache]):
+    r"""Function-space MALA (pCNL) sampler, optionally preconditioned by a fixed Gaussian
+    $\overline K$.
 
-    Implements the function-space MALA variant (Cotter et al., 2013) using a Gaussian reference
-    measure $\mathcal{N}(\bar u, C)$.
+    The function-space MALA of Cotter, Roberts, Stuart, White (2013) for a target with the
+    Gaussian reference measure $\mu_0 = \mathcal N(\bar m, C)$, in the generalization of Beskos,
+    Girolami, Lan, Farrell, Stuart (2017), Sec. 3.2-3.3, Algorithm 3.7 to a fixed $\overline K$
+    (e.g. a Laplace approximation computed once at the MAP): Langevin dynamics preconditioned with
+    $\overline K$ while the potential $\Phi$ stays relative to $\mu_0$. With a fixed $\overline K$
+    the Carleman-Fredholm determinant of their Theorem 3.5 is state-independent and cancels in the
+    Metropolis-Hastings ratio.
 
-    Proposal (given current state $u$):
+    With $P = \overline K^{-1} - C^{-1}$, the centered state $u - \bar m$, and the drift $g(u) =
+    \overline K z(u)$, $z(u) = P(u - \bar m) - \nabla\Phi(u)$, the proposal is ($\rho =
+    \frac{2-\delta}{2+\delta}$)
 
     $$
-    v = \bar u + \frac{2-\delta}{2+\delta}(u - \bar u) - \frac{2\delta}{2+\delta} C\nabla\Phi(u)
-        + \frac{\sqrt{8\delta}}{2+\delta} w, \qquad w \sim \mathcal{N}(0, C).
+    v = \bar m + \rho(u - \bar m) + (1 - \rho)\, g(u) + \frac{\sqrt{8\delta}}{2+\delta} w, \qquad
+        w \sim \mathcal N(0, \overline K),
     $$
 
-    with acceptance probability $\alpha(u,v) = 1 \wedge \exp(\varrho(u,v) - \varrho(v,u))$, where
+    and with the innovation $w(u,v) = ((v - \bar m) - \rho(u - \bar m)) / \sqrt{1-\rho^2}$ the
+    acceptance probability is $\alpha(u,v) = 1 \wedge \exp(\varrho(u,v) - \varrho(v,u))$, where
+
+    $$
+    \varrho(u,v) = \Phi(u) + \frac{\delta}{4}\langle g(u), z(u)\rangle
+        - \sqrt{\delta/2}\,\langle z(u), w(u,v)\rangle + \frac12\langle w(u,v), Pw(u,v)\rangle.
+    $$
+
+    This is the form of Beskos et al. rewritten with $\overline K^{-1}g = z$, so that neither
+    $\overline K^{-1}$ nor $C^{-1}$ is applied to a state; only the action of $P$ is. For
+    $\overline K = C$ (`preconditioner=None`), $P = 0$ and $g = -C\nabla\Phi$, and it is the
+    function-space MALA of Cotter et al.,
 
     $$
     \varrho(u,v) = \Phi(u) + \frac{1}{2}(v-u,\nabla\Phi(u)) + \frac{\delta}{4}(u+v-2\bar
-        u,\nabla\Phi(u)) + \frac{\delta}{4}(\nabla\Phi(u), C\nabla\Phi(u)).
+        m,\nabla\Phi(u)) + \frac{\delta}{4}(\nabla\Phi(u), C\nabla\Phi(u)),
     $$
 
-    Inner products above are the ordinary Euclidean dot product of coefficient vectors (Cotter et
-    al., 2013, Sec. 6): `model.reference` and `model.target`'s gradient must therefore already
-    be expressed on the same coefficient space (e.g. any finite-element mass-matrix weighting has
-    to have been absorbed into both beforehand).
+    at the cost of one covariance action per state and no application of $C^{-1}$.
 
-    Unlike [`PCNAlgorithm`][ls_bayesian.mcmc.algorithms.pcn.PCNAlgorithm], this class has no
-    Pinski-et-al.-style generalized-approximation counterpart: `model.target`'s potential is
-    always relative to `model.reference` itself, i.e. this class requires `model.reference` and
-    ignores `model.approximation` if also given -- re-expressing $\Phi$ relative to a different
-    Gaussian $\nu \neq \mu_0$, as `PCNAlgorithm` does, would additionally require the *gradient* of
-    $\nu$'s correction potential $\rho$, which the acceptance probability below never computes,
-    since pCN's does not need it. A *different* generalization to an alternative Gaussian does
-    exist and is implemented separately: see
-    [`PMALAAlgorithm`][ls_bayesian.mcmc.algorithms.pmala.PMALAAlgorithm],
-    which keeps $\Phi$ relative to $\mu_0$ and instead uses the alternative Gaussian purely as a
-    preconditioner (Beskos, Girolami, Lan, Farrell, Stuart, 2017).
+    Inner products above are the ordinary Euclidean dot product of coefficient vectors (Cotter et
+    al., 2013, Sec. 6): `model.reference`, `preconditioner` and `model.target`'s gradient must
+    therefore be expressed on the same coefficient space (e.g. any finite-element mass-matrix
+    weighting has to have been absorbed beforehand).
 
     Methods:
         compute_step: Compute one step of MCMC.
@@ -80,6 +91,9 @@ class MALAAlgorithm(MCMCAlgorithm):
     References:
         Cotter, Roberts, Stuart, White (2013). *MCMC Methods for Functions: Modifying Old
         Algorithms to Make Them Faster.* Statistical Science 28(3).
+
+        Beskos, Girolami, Lan, Farrell, Stuart (2017). *Geometric MCMC for Infinite-Dimensional
+        Inverse Problems.* Journal of Computational Physics 335, 327-351.
     """
 
     # ----------------------------------------------------------------------------------------------
@@ -87,113 +101,88 @@ class MALAAlgorithm(MCMCAlgorithm):
         self,
         model: MCMCModel,
         step_width: Annotated[Real, Is[lambda x: x > 0]],
-        logger: BaseLogger | None = None,
+        preconditioner: GaussianMeasure | None = None,
     ) -> None:
         r"""Initialize the MALA algorithm.
 
         Args:
             model (MCMCModel): Target (must be a `DifferentiableTargetMeasure`) and reference
-                measure $\mu_0 = \mathcal N(\bar u, C)$, expressed on the same coefficient space as
-                `model.target`'s gradient. `model.approximation`, if given, is ignored.
+                measure $\mu_0 = \mathcal N(\bar m, C)$, expressed on the same coefficient space as
+                `model.target`'s gradient.
             step_width (Real): Step size $\delta > 0$. Smaller values increase acceptance; larger
                 values explore faster until stability or acceptance deteriorates.
-            logger (BaseLogger | None, optional): Logger for a one-time info message noting that
-                `model.approximation` is ignored, when given alongside `model.reference`. Nothing
-                is logged if `None`. Defaults to `None`.
+            preconditioner (GaussianMeasure | None, optional): The fixed Gaussian $\overline K$ on
+                the same coefficient space; only its covariance and precision actions and its
+                factorization are used, `mean` is ignored. `None`, or `model.reference` itself,
+                for plain MALA ($\overline K = C$). Defaults to `None`.
 
         Raises:
             ValueError: If `model.target` is not a `DifferentiableTargetMeasure`.
         """
-        if model.approximation is not None and logger is not None:
-            logger.info(
-                "model.approximation is given but ignored by MALAAlgorithm; using "
-                "model.reference. Use PCNAlgorithm/PMALAAlgorithm to make use of both."
-            )
         if not isinstance(model.target, DifferentiableTargetMeasure):
             raise ValueError(
                 "MALAAlgorithm requires model.target to be a DifferentiableTargetMeasure."
             )
         super().__init__(step_width)
         self._target_model = model.target
-        self._proposal_measure = model.reference
-        self._current_cache: _MALAStateCache | None = None
-        self._pending_proposal_cache: _MALAStateCache | None = None
+        self._reference_mean = np.asarray(model.reference.mean, dtype=np.float64)
+        self._preconditioning = Preconditioning(model.reference, preconditioner)
 
     # ----------------------------------------------------------------------------------------------
     @override
-    def _create_proposal(
-        self,
-        state: np.ndarray[tuple[int], np.dtype[np.float64]],
-        rng: np.random.Generator,
-    ) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+    def _create_proposal(self, state: Vector, rng: np.random.Generator) -> Vector:
         if self._current_cache is None:
             self._current_cache = self._evaluate_state_and_cache(state)
-        random_increment = rng.normal(size=self._proposal_measure.random_vector_size)
-        random_increment = self._proposal_measure.apply_covariance_factorization(random_increment)
-        mean = self._proposal_measure.mean
-        proposal = mean + (
+        preconditioner = self._preconditioning.preconditioner
+        random_increment = preconditioner.apply_covariance_factorization(
+            rng.normal(size=preconditioner.random_vector_size)
+        )
+        mean = self._reference_mean
+        return mean + (
             (2 - self._step_width) * (state - mean)
-            - 2 * self._step_width * self._current_cache.covariance_gradient_action
+            + 2 * self._step_width * self._current_cache.drift
             + np.sqrt(8 * self._step_width) * random_increment
         ) / (2 + self._step_width)
-        return proposal
 
     # ----------------------------------------------------------------------------------------------
     @override
-    def _evaluate_acceptance_probability(
-        self,
-        current_state: np.ndarray[tuple[int], np.dtype[np.float64]],
-        proposal: np.ndarray[tuple[int], np.dtype[np.float64]],
-    ) -> float:
+    def _evaluate_acceptance_probability(self, current_state: Vector, proposal: Vector) -> float:
         if self._current_cache is None:
             self._current_cache = self._evaluate_state_and_cache(current_state)
         proposal_cache = self._evaluate_state_and_cache(proposal)
-        self._pending_proposal_cache = proposal_cache
-        mean = self._proposal_measure.mean
-        log_transition_current_to_proposal = self._evaluate_log_transition_density(
-            current_state, proposal, self._current_cache, mean
-        )
-        log_transition_proposal_to_current = self._evaluate_log_transition_density(
-            proposal, current_state, proposal_cache, mean
-        )
-        exponent = log_transition_current_to_proposal - log_transition_proposal_to_current
+        self._pending_cache = proposal_cache
+        exponent = self._evaluate_log_transition_potential(
+            current_state, proposal, self._current_cache
+        ) - self._evaluate_log_transition_potential(proposal, current_state, proposal_cache)
         return float(min(1.0, np.exp(exponent)))
 
     # ----------------------------------------------------------------------------------------------
-    @override
-    def _update_cache(self, accepted: bool) -> None:
-        if accepted:
-            self._current_cache = self._pending_proposal_cache
-        self._pending_proposal_cache = None
-
-    # ----------------------------------------------------------------------------------------------
-    def _evaluate_state_and_cache(
-        self, state: np.ndarray[tuple[int], np.dtype[np.float64]]
-    ) -> _MALAStateCache:
-        r"""Evaluate $\Phi(u)$, $\nabla\Phi(u)$, and $C\nabla\Phi(u)$ at `state`."""
+    def _evaluate_state_and_cache(self, state: Vector) -> _MALAStateCache:
+        r"""Evaluate $\Phi(u)$, $g(u)$ and $\overline K^{-1}g(u)$ at `state`."""
         gradient = self._target_model.evaluate_gradient(state)
+        drift, precision_drift = self._preconditioning.compute_drift(
+            state - self._reference_mean, gradient
+        )
         return _MALAStateCache(
             potential=self._target_model.evaluate_potential(state),
-            gradient=gradient,
-            covariance_gradient_action=self._proposal_measure.apply_covariance_operator(gradient),
+            drift=drift,
+            precision_drift=precision_drift,
         )
 
     # ----------------------------------------------------------------------------------------------
-    def _evaluate_log_transition_density(
-        self,
-        state: np.ndarray[tuple[int], np.dtype[np.float64]],
-        other_state: np.ndarray[tuple[int], np.dtype[np.float64]],
-        state_cache: _MALAStateCache,
-        mean: np.ndarray[tuple[int], np.dtype[np.float64]],
+    def _evaluate_log_transition_potential(
+        self, state: Vector, other_state: Vector, state_cache: _MALAStateCache
     ) -> float:
-        r"""Evaluate $\varrho(u,v) = \Phi(u) + \frac{1}{2}(v-u,\nabla\Phi(u)) +
-        \frac{\delta}{4}(u+v-2\bar u,\nabla\Phi(u)) + \frac{\delta}{4}(\nabla\Phi(u),
-        C\nabla\Phi(u))$, with `state` playing the role of $u$ and `other_state` of $v$."""
+        r"""Evaluate $\varrho(u,v)$, with `state` playing the role of $u$ and `other_state` of
+        $v$."""
+        rho = (2 - self._step_width) / (2 + self._step_width)
+        sqrt_one_minus_rho_squared = np.sqrt(8 * self._step_width) / (2 + self._step_width)
+        innovation = (
+            (other_state - self._reference_mean) - rho * (state - self._reference_mean)
+        ) / sqrt_one_minus_rho_squared
         return (
             state_cache.potential
-            + 0.5 * np.dot(other_state - state, state_cache.gradient)
-            + self._step_width / 4 * np.dot(state + other_state - 2 * mean, state_cache.gradient)
-            + self._step_width
-            / 4
-            * np.dot(state_cache.gradient, state_cache.covariance_gradient_action)
+            + self._step_width / 4 * np.dot(state_cache.drift, state_cache.precision_drift)
+            - np.sqrt(self._step_width / 2) * np.dot(state_cache.precision_drift, innovation)
+            + 0.5 * np.dot(innovation, self._preconditioning.apply_perturbation(innovation))
         )

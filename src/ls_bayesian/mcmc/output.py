@@ -17,14 +17,16 @@ Classes:
     BatchMeanStatistic: A batch mean of QoI values.
 
 Functions:
-    build: Build a logged `MCMCOutput` from a QoI and a statistic, deriving its column label and
-        format automatically.
+    build: Build an `MCMCOutput` from a QoI and a statistic, deriving its column label and format
+        automatically.
 """
 
 from abc import ABC, abstractmethod
 from numbers import Number
 
 import numpy as np
+
+from ls_bayesian.mcmc.measures import Vector
 
 
 # ==================================================================================================
@@ -38,13 +40,11 @@ class MCMCQoI(ABC):
 
     # ----------------------------------------------------------------------------------------------
     @abstractmethod
-    def evaluate(
-        self, state: np.ndarray[tuple[int], np.dtype[np.float64]], accepted: bool
-    ) -> Number:
+    def evaluate(self, state: Vector, accepted: bool) -> Number:
         """Evaluate the QoI from a chain state.
 
         Args:
-            state (np.ndarray[tuple[int], np.dtype[np.float64]]): Current chain state.
+            state (Vector): Current chain state.
             accepted (bool): Whether the current state was just accepted as a proposal.
 
         Returns:
@@ -76,9 +76,7 @@ class ComponentQoI(MCMCQoI):
         self._component = component
 
     # ----------------------------------------------------------------------------------------------
-    def evaluate(
-        self, state: np.ndarray[tuple[int], np.dtype[np.float64]], accepted: bool
-    ) -> float:
+    def evaluate(self, state: Vector, accepted: bool) -> float:
         """Return `state[component]`."""
         return float(state[self._component])
 
@@ -99,7 +97,7 @@ class MeanQoI(MCMCQoI):
 
     # ----------------------------------------------------------------------------------------------
     @staticmethod
-    def evaluate(state: np.ndarray[tuple[int], np.dtype[np.float64]], accepted: bool) -> float:
+    def evaluate(state: Vector, accepted: bool) -> float:
         """Return `np.mean(state)`."""
         return float(np.mean(state))
 
@@ -121,7 +119,7 @@ class AcceptanceQoI(MCMCQoI):
 
     # ----------------------------------------------------------------------------------------------
     @staticmethod
-    def evaluate(state: np.ndarray[tuple[int], np.dtype[np.float64]], accepted: bool) -> float:
+    def evaluate(state: Vector, accepted: bool) -> float:
         """Return `1.0` if `accepted`, `0.0` otherwise."""
         return float(accepted)
 
@@ -253,58 +251,44 @@ class BatchMeanStatistic(MCMCStatistic):
 
 # ==================================================================================================
 class MCMCOutput:
-    """Combines a QoI and a statistic into one tracked, optionally logged, output.
+    """Combines a QoI and a statistic into one tracked output, logged by the `Sampler` in a column.
 
     Methods:
         update: Update the output with a new chain state.
 
     Attributes:
+        str_id (str): Column label in the progress log.
+        str_format (str): Format spec of the value column in the progress log.
         value (Number): Most recently computed output value.
-        all_values (np.ndarray[tuple[int], np.dtype[np.float64]]): All computed output values, in
+        all_values (Vector): All computed output values, in
             call order.
     """
 
     # ----------------------------------------------------------------------------------------------
     def __init__(
-        self,
-        qoi: MCMCQoI,
-        statistic: MCMCStatistic,
-        str_id: str | None = None,
-        str_format: str | None = None,
-        log: bool = False,
+        self, qoi: MCMCQoI, statistic: MCMCStatistic, str_id: str, str_format: str
     ) -> None:
         """Initialize the output.
 
         Args:
             qoi (MCMCQoI): Quantity of interest to evaluate from each chain state.
             statistic (MCMCStatistic): Statistic to compute from the sequence of QoI values.
-            str_id (str | None, optional): Column label, used when `log` is `True`. Defaults to
-                `None`.
-            str_format (str | None, optional): Format spec for the value column, used when `log`
-                is `True`. Defaults to `None`.
-            log (bool, optional): Whether a logger should include this output. Defaults to
-                `False`.
-
-        Raises:
-            ValueError: If `log` is `True` and `str_id` or `str_format` is `None`.
+            str_id (str): Column label in the progress log.
+            str_format (str): Format spec for the value column in the progress log, e.g.
+                `"<+12.3e"`.
         """
-        if log and str_id is None:
-            raise ValueError("str_id must be given if log=True.")
-        if log and str_format is None:
-            raise ValueError("str_format must be given if log=True.")
         self.str_id = str_id
         self.str_format = str_format
-        self.log = log
         self._qoi = qoi
         self._statistic = statistic
         self._values: list[Number] = []
 
     # ----------------------------------------------------------------------------------------------
-    def update(self, state: np.ndarray[tuple[int], np.dtype[np.float64]], accepted: bool) -> None:
+    def update(self, state: Vector, accepted: bool) -> None:
         """Evaluate the QoI at `state`, update the statistic, and record the resulting value.
 
         Args:
-            state (np.ndarray[tuple[int], np.dtype[np.float64]]): Current chain state.
+            state (Vector): Current chain state.
             accepted (bool): Whether `state` was just accepted as a proposal.
         """
         qoi_value = self._qoi.evaluate(state, accepted)
@@ -318,14 +302,14 @@ class MCMCOutput:
 
     # ----------------------------------------------------------------------------------------------
     @property
-    def all_values(self) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+    def all_values(self) -> Vector:
         """Return all computed output values, in call order, as a new array."""
         return np.array(self._values, dtype=np.float64)
 
 
 # ==================================================================================================
 def build(qoi: MCMCQoI, statistic: MCMCStatistic) -> MCMCOutput:
-    """Build a logged `MCMCOutput` from a QoI and a statistic, deriving its column label and
+    """Build an `MCMCOutput` from a QoI and a statistic, deriving its column label and
     format automatically (e.g. `build(AcceptanceQoI(), RunningMeanStatistic())` for the running
     mean acceptance rate, `build(ComponentQoI(0), IdentityStatistic())` for the raw value of state
     component 0 at every step).
@@ -348,5 +332,4 @@ def build(qoi: MCMCQoI, statistic: MCMCStatistic) -> MCMCOutput:
         statistic=statistic,
         str_id=str_id,
         str_format=f"<+{max(12, len(str_id))}.3e",
-        log=True,
     )

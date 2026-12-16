@@ -1,116 +1,40 @@
 """Storage backends for MCMC samples.
 
+Types:
+    SampleArray: Samples of a chain, a NumPy or a Zarr array.
+
 Classes:
-    SampleStore: Protocol for sample arrays sliceable along their first axis.
-    MappedSampleStore: Lazy view of a sample store with a function applied to every slice read.
     MCMCStorage: ABC interface for sample storage.
     NumpyStorage: In-memory storage.
     ZarrStorage: Chunked, disk-backed storage via Zarr.
-
-Functions:
-    iterate_sample_blocks: Yield blocks of samples after discarding a burn-in.
-    open_zarr_samples: Open the samples of a finished `ZarrStorage` read-only.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, Protocol, override, runtime_checkable
+from typing import override
 
 import numpy as np
 import zarr
 
+from ls_bayesian.mcmc.measures import Vector
+
+# Samples of shape `(num_samples, num_components)`: in memory (`NumpyStorage`) or lazily read slice
+# by slice from disk (`ZarrStorage`), so that a chain larger than memory can be processed in blocks.
+SampleArray = np.ndarray | zarr.Array
+
 # Name of the array holding the samples inside the Zarr group of a `ZarrStorage`.
-ZARR_SAMPLES_ARRAY_NAME = "data"
-
-
-# ==================================================================================================
-@runtime_checkable
-class SampleStore(Protocol):
-    """Sample array read in slices along its first axis, e.g. a `numpy` or `zarr` array.
-
-    Runtime-checkable, since the package type-checks its public functions with `beartype`.
-    """
-
-    @property
-    def shape(self) -> tuple[int, ...]:
-        """Shape `(num_samples, num_components)`."""
-        ...
-
-    def __getitem__(self, key: slice, /) -> np.ndarray:
-        """Return the samples in `key`."""
-        ...
-
-
-# ==================================================================================================
-class MappedSampleStore:
-    """Lazy view of a sample store with a function applied to every slice that is read.
-
-    Nothing is copied or held in memory: each slice is read from the base store and transformed on
-    access, so e.g. a function of a Zarr chain on disk can be streamed block by block.
-
-    Attributes:
-        shape (tuple[int, ...]): Shape of the base store, `(num_samples, num_components)`.
-    """
-
-    def __init__(self, base: SampleStore, transform: Callable[[np.ndarray], np.ndarray]) -> None:
-        """Wrap `base`.
-
-        Args:
-            base (SampleStore): Samples, shape `(num_samples, num_components)`.
-            transform (Callable[[np.ndarray], np.ndarray]): Maps a block of samples to the block
-                of the same shape. It must act on every sample (row) separately, since the blocks
-                that are read depend on the caller.
-        """
-        self._base = base
-        self._transform = transform
-
-    @property
-    def shape(self) -> tuple[int, ...]:
-        """Shape `(num_samples, num_components)` of the base store."""
-        return self._base.shape
-
-    def __getitem__(self, key: slice, /) -> np.ndarray:
-        """Return the transformed samples in `key`."""
-        return self._transform(np.asarray(self._base[key]))
-
-
-# ==================================================================================================
-def iterate_sample_blocks(
-    samples: SampleStore, burn_in: int = 0, block_size: int = 100
-) -> Iterator[np.ndarray[tuple[int, int], np.dtype[np.float64]]]:
-    """Yield blocks of samples after discarding the first `burn_in` samples.
-
-    Args:
-        samples (SampleStore): Samples, shape `(num_samples, num_components)`.
-        burn_in (int): Number of leading samples to discard. Defaults to `0`.
-        block_size (int): Maximum number of samples per block. Defaults to `100`.
-
-    Raises:
-        ValueError: If `burn_in` is negative or leaves no samples, or `block_size` is not positive.
-
-    Yields:
-        np.ndarray: Consecutive blocks, shape `(<= block_size, num_components)`.
-    """
-    num_samples = samples.shape[0]
-    if not 0 <= burn_in < num_samples:
-        raise ValueError(f"burn_in must be in [0, {num_samples}), got {burn_in}.")
-    if block_size <= 0:
-        raise ValueError(f"block_size must be positive, got {block_size}.")
-    for start in range(burn_in, num_samples, block_size):
-        yield np.asarray(samples[start : min(start + block_size, num_samples)])
+_SAMPLES_ARRAY_NAME = "data"
 
 
 # ==================================================================================================
 class MCMCStorage(ABC):
     """ABC interface for MCMC sample storage.
 
-    `values` is intentionally typed `Any`: different backends hand back fundamentally different
-    array types (an in-memory NumPy array vs. a lazy, on-disk Zarr array), and forcing one common
-    type would either misrepresent a backend's actual return value or require materializing a
-    disk-backed dataset in memory just to satisfy the type hint. Implementations must ensure
-    `values` reflects every sample stored so far, including any not yet flushed to a backing
-    store, and must return `None` if no sample has been stored yet.
+    `values` is typed as a `SampleArray`, not as one array type: different backends hand back
+    fundamentally different arrays (an in-memory NumPy array vs. a lazy, on-disk Zarr array), and
+    forcing one common type would require materializing a disk-backed dataset in memory.
+    Implementations must ensure `values` reflects every sample stored so far, including any not
+    yet flushed to a backing store, and must return `None` if no sample has been stored yet.
 
     A backend that buffers samples before writing them to a backing store (e.g. `ZarrStorage`)
     only guarantees durability up to the last `flush()`; callers that need every stored sample to
@@ -121,22 +45,23 @@ class MCMCStorage(ABC):
         flush: Flush any buffered samples to their backing store.
 
     Attributes:
-        values: All stored samples, in a backend-specific array type, or `None` if empty.
+        values (SampleArray | None): All stored samples, in a backend-specific array type, or
+            `None` if empty.
     """
 
     # ----------------------------------------------------------------------------------------------
     @abstractmethod
-    def store(self, sample: np.ndarray[tuple[int], np.dtype[np.float64]]) -> None:
+    def store(self, sample: Vector) -> None:
         """Store one sample.
 
         Args:
-            sample (np.ndarray[tuple[int], np.dtype[np.float64]]): Sample to store.
+            sample (Vector): Sample to store.
         """
 
     # ----------------------------------------------------------------------------------------------
     @property
     @abstractmethod
-    def values(self) -> Any:
+    def values(self) -> SampleArray | None:
         """Return all stored samples, in a backend-specific array type, or `None` if empty."""
 
     # ----------------------------------------------------------------------------------------------
@@ -157,11 +82,11 @@ class NumpyStorage(MCMCStorage):
     # ----------------------------------------------------------------------------------------------
     def __init__(self) -> None:
         """Initialize empty storage."""
-        self._samples: list[np.ndarray[tuple[int], np.dtype[np.float64]]] = []
+        self._samples: list[Vector] = []
 
     # ----------------------------------------------------------------------------------------------
     @override
-    def store(self, sample: np.ndarray[tuple[int], np.dtype[np.float64]]) -> None:
+    def store(self, sample: Vector) -> None:
         """Append `sample` to the in-memory buffer."""
         self._samples.append(sample)
 
@@ -199,9 +124,15 @@ class ZarrStorage(MCMCStorage):
     force buffering that many samples in memory (and losing them if the process is interrupted
     before the next flush).
 
+    The chunks also split the component axis, with `component_chunk_size` components each. The
+    diagnostics in [`ls_bayesian.mcmc.diagnostics`][ls_bayesian.mcmc.diagnostics] read the full
+    series of a block of components, which with this layout reads only the chunks of that block
+    instead of every chunk of the store.
+
     Methods:
         store: Buffer one sample, writing to disk once the buffer is full.
         flush: Write any buffered samples to disk.
+        open_samples: Open the samples of a finished store read-only.
     """
 
     # ----------------------------------------------------------------------------------------------
@@ -209,6 +140,7 @@ class ZarrStorage(MCMCStorage):
         self,
         save_directory: Path,
         chunk_size: int,
+        component_chunk_size: int | None = None,
         buffer_size: int = 1,
         overwrite: bool = False,
     ) -> None:
@@ -225,25 +157,34 @@ class ZarrStorage(MCMCStorage):
             overwrite (bool, optional): Whether to overwrite an existing store at
                 `save_directory`. Defaults to `False`, which appends to an existing store; its
                 samples are then immediately available via `values`.
+            component_chunk_size (int | None, optional): Length of the on-disk Zarr chunk along the
+                component axis, at most the sample dimension. Chunks of 0.1 to 1 MB are a good
+                size. Defaults to `None`, one chunk along the components.
 
         Raises:
-            ValueError: If `chunk_size` or `buffer_size` is not greater than zero, or if an
-                existing dataset at `save_directory` is chunked differently from `chunk_size`.
+            ValueError: If `chunk_size`, `buffer_size` or `component_chunk_size` is not greater
+                than zero, or if an existing dataset at `save_directory` is chunked differently
+                from `chunk_size` or `component_chunk_size`.
         """
         if chunk_size <= 0:
             raise ValueError(f"chunk_size must be greater than zero, got {chunk_size}.")
         if buffer_size <= 0:
             raise ValueError(f"buffer_size must be greater than zero, got {buffer_size}.")
+        if component_chunk_size is not None and component_chunk_size <= 0:
+            raise ValueError(
+                f"component_chunk_size must be greater than zero, got {component_chunk_size}."
+            )
         self._chunk_size = chunk_size
+        self._component_chunk_size = component_chunk_size
         self._buffer_size = buffer_size
-        self._buffer: list[np.ndarray[tuple[int], np.dtype[np.float64]]] = []
+        self._buffer: list[Vector] = []
         store = zarr.storage.LocalStore(save_directory)
         self._root = zarr.open_group(store, mode="w" if overwrite else "a")
         self._dataset: zarr.Array | None = self._open_existing_dataset()
 
     # ----------------------------------------------------------------------------------------------
     @override
-    def store(self, sample: np.ndarray[tuple[int], np.dtype[np.float64]]) -> None:
+    def store(self, sample: Vector) -> None:
         """Buffer `sample`, writing to disk once `buffer_size` samples are buffered."""
         self._buffer.append(sample)
         if len(self._buffer) >= self._buffer_size:
@@ -275,6 +216,32 @@ class ZarrStorage(MCMCStorage):
             self._dataset.append(chunk)
 
     # ----------------------------------------------------------------------------------------------
+    @staticmethod
+    def open_samples(save_directory: Path) -> zarr.Array:
+        """Open the samples written by a `ZarrStorage` read-only, e.g. for postprocessing, without
+        creating a storage object, which would open the store for appending.
+
+        The array is read lazily, slice by slice, so a chain larger than memory can be processed
+        block by block; see [`ls_bayesian.mcmc.diagnostics`][ls_bayesian.mcmc.diagnostics].
+
+        Args:
+            save_directory (Path): Directory of the Zarr store, i.e. the `save_directory` the
+                `ZarrStorage` was created with.
+
+        Returns:
+            zarr.Array: The samples, shape `(num_samples, sample_dim)`.
+
+        Raises:
+            FileNotFoundError: If `save_directory` holds no store with samples.
+        """
+        if not save_directory.is_dir():
+            raise FileNotFoundError(f"No Zarr store at {save_directory}.")
+        root = zarr.open_group(zarr.storage.LocalStore(save_directory, read_only=True), mode="r")
+        if _SAMPLES_ARRAY_NAME not in root:
+            raise FileNotFoundError(f"The Zarr store at {save_directory} holds no samples.")
+        return root[_SAMPLES_ARRAY_NAME]
+
+    # ----------------------------------------------------------------------------------------------
     def _open_existing_dataset(self) -> zarr.Array | None:
         """Open the on-disk dataset if the store already holds one, else return `None`.
 
@@ -284,14 +251,21 @@ class ZarrStorage(MCMCStorage):
         Raises:
             ValueError: If the existing dataset is chunked differently from `chunk_size`.
         """
-        if ZARR_SAMPLES_ARRAY_NAME not in self._root:
+        if _SAMPLES_ARRAY_NAME not in self._root:
             return None
-        dataset = self._root[ZARR_SAMPLES_ARRAY_NAME]
+        dataset = self._root[_SAMPLES_ARRAY_NAME]
         existing_chunk_size = dataset.chunks[0]
         if existing_chunk_size != self._chunk_size:
             raise ValueError(
                 f"chunk_size {self._chunk_size} does not match the existing dataset's chunk size "
                 f"{existing_chunk_size}."
+            )
+        if self._component_chunk_size is not None and dataset.chunks[1] != min(
+            self._component_chunk_size, dataset.shape[1]
+        ):
+            raise ValueError(
+                f"component_chunk_size {self._component_chunk_size} does not match the existing "
+                f"dataset's component chunk size {dataset.chunks[1]}."
             )
         return dataset
 
@@ -304,37 +278,17 @@ class ZarrStorage(MCMCStorage):
         Creation is deferred to the first flush because the sample shape and dtype are only known
         once the first sample has been stored.
         """
-        sample_shape = first_chunk.shape[1:]
+        sample_dim = first_chunk.shape[1]
+        component_chunk_size = (
+            sample_dim
+            if self._component_chunk_size is None
+            else min(self._component_chunk_size, sample_dim)
+        )
         dataset = self._root.create_array(
-            ZARR_SAMPLES_ARRAY_NAME,
-            shape=(0, *sample_shape),
-            chunks=(self._chunk_size, *sample_shape),
+            _SAMPLES_ARRAY_NAME,
+            shape=(0, sample_dim),
+            chunks=(self._chunk_size, component_chunk_size),
             dtype=first_chunk.dtype,
         )
         dataset.append(first_chunk)
         return dataset
-
-
-# ==================================================================================================
-def open_zarr_samples(save_directory: Path) -> zarr.Array:
-    """Open the samples written by a `ZarrStorage` read-only, e.g. for postprocessing.
-
-    The array is read lazily, slice by slice, so a chain larger than memory can be processed
-    block by block; see [`ls_bayesian.mcmc.diagnostics`][ls_bayesian.mcmc.diagnostics].
-
-    Args:
-        save_directory (Path): Directory of the Zarr store, i.e. the `save_directory` the
-            `ZarrStorage` was created with.
-
-    Returns:
-        zarr.Array: The samples, shape `(num_samples, sample_dim)`.
-
-    Raises:
-        FileNotFoundError: If `save_directory` holds no store with samples.
-    """
-    if not save_directory.is_dir():
-        raise FileNotFoundError(f"No Zarr store at {save_directory}.")
-    root = zarr.open_group(zarr.storage.LocalStore(save_directory, read_only=True), mode="r")
-    if ZARR_SAMPLES_ARRAY_NAME not in root:
-        raise FileNotFoundError(f"The Zarr store at {save_directory} holds no samples.")
-    return root[ZARR_SAMPLES_ARRAY_NAME]

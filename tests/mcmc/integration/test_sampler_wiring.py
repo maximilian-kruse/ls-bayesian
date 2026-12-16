@@ -6,7 +6,6 @@ import pytest
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
 from ls_bayesian.mcmc.algorithms.mala import MALAAlgorithm
 from ls_bayesian.mcmc.algorithms.pcn import PCNAlgorithm
-from ls_bayesian.mcmc.algorithms.pmala import PMALAAlgorithm
 from ls_bayesian.mcmc.output import AcceptanceQoI, RunningMeanStatistic, build
 from ls_bayesian.mcmc.sampler import Sampler, SamplerSettings
 from ls_bayesian.mcmc.storage import NumpyStorage
@@ -27,7 +26,11 @@ def _build_mala(setup: helpers.QuadraticGaussianSetup) -> MCMCAlgorithm:
 
 # --------------------------------------------------------------------------------------------------
 def _build_pmala(setup: helpers.QuadraticGaussianSetup) -> MCMCAlgorithm:
-    return PMALAAlgorithm(setup.to_model(setup.reference), step_width=0.2)
+    return MALAAlgorithm(
+        setup.to_model(),
+        step_width=0.2,
+        preconditioner=helpers.dense_preconditioner(setup.reference.covariance_matrix),
+    )
 
 
 # ==================================================================================================

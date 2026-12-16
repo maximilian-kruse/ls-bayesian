@@ -5,10 +5,9 @@ import numpy as np
 import pytest
 
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
+from ls_bayesian.mcmc.algorithms.hmc import HMCAlgorithm
 from ls_bayesian.mcmc.algorithms.mala import MALAAlgorithm
 from ls_bayesian.mcmc.algorithms.pcn import PCNAlgorithm
-from ls_bayesian.mcmc.algorithms.phmc import PHMCAlgorithm
-from ls_bayesian.mcmc.algorithms.pmala import PMALAAlgorithm
 from tests.mcmc import helpers
 
 pytestmark = pytest.mark.integration
@@ -37,12 +36,22 @@ def _build_mala(setup: helpers.QuadraticGaussianSetup, step_width: float) -> MCM
 
 # --------------------------------------------------------------------------------------------------
 def _build_pmala(setup: helpers.QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
-    return PMALAAlgorithm(setup.to_model(setup.reference), step_width)
+    return MALAAlgorithm(
+        setup.to_model(),
+        step_width,
+        helpers.dense_preconditioner(setup.reference.covariance_matrix),
+    )
 
 
 # --------------------------------------------------------------------------------------------------
-def _build_phmc(setup: helpers.QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
-    return PHMCAlgorithm(setup.to_model(setup.reference), step_width, num_steps=5, jitter=0.2)
+def _build_hmc(setup: helpers.QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
+    return HMCAlgorithm(
+        setup.to_model(),
+        step_width,
+        num_steps=5,
+        preconditioner=setup.reference,
+        jitter=0.2,
+    )
 
 
 # ==================================================================================================
@@ -75,8 +84,8 @@ class _ChainCase:
 
 
 # Lag-1-autocorrelation estimates at each case's step size on its fixed problem gave integrated
-# autocorrelation times of ~22 (pcn), ~6.7 (mala), ~6.4 (pmala), ~0.5 (phmc: 5 leapfrog steps of
-# angle 0.08, jittered by 20 %, anti-correlated).
+# autocorrelation times of ~22 (pcn), ~6.7 (mala), ~6.4 (preconditioned mala), ~0.5 (hmc: 5
+# leapfrog steps of angle 0.08, jittered by 20 %, anti-correlated).
 _CHAIN_CASES = {
     "pcn": _ChainCase(
         setup_seed=120,
@@ -114,11 +123,11 @@ _CHAIN_CASES = {
             "std_ratio_error_norm": 0.0390618858571281,
         },
     ),
-    "phmc": _ChainCase(
+    "hmc": _ChainCase(
         setup_seed=140,
         rng_seed=141,
         step_width=0.08,
-        build_algorithm=_build_phmc,
+        build_algorithm=_build_hmc,
         assumed_integrated_autocorrelation_time=10,
         reference_values={
             "acceptance_rate": 0.931125,

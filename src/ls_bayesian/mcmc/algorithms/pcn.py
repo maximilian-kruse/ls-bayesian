@@ -12,9 +12,8 @@ from typing import Annotated, override
 import numpy as np
 from beartype.vale import Is
 
-from ls_bayesian.common.logging import BaseLogger
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
-from ls_bayesian.mcmc.model import MCMCModel
+from ls_bayesian.mcmc.measures import GaussianMeasure, MCMCModel, Vector
 
 
 # ==================================================================================================
@@ -32,7 +31,7 @@ class _PCNStateCache:
 
 
 # ==================================================================================================
-class PCNAlgorithm(MCMCAlgorithm):
+class PCNAlgorithm(MCMCAlgorithm[_PCNStateCache]):
     r"""Preconditioned Crank-Nicolson (pCN) sampler, generalized to an arbitrary Gaussian
     approximation measure to propose from (Pinski, Simpson, Stuart, Weber, 2015).
 
@@ -47,8 +46,9 @@ class PCNAlgorithm(MCMCAlgorithm):
     $$
 
     up to an additive constant that cancels in the acceptance probability -- exactly the difference
-    between `model.approximation`'s and `model.reference`'s own potentials
-    ([`GaussianMeasure.evaluate_cost`][ls_bayesian.mcmc.measures.GaussianMeasure.evaluate_cost]),
+    between `proposal`'s and `model.reference`'s own potentials
+    ([`GaussianMeasure.evaluate_negative_log_density`]
+    [ls_bayesian.mcmc.measures.GaussianMeasure.evaluate_negative_log_density]),
     so this class computes it directly from the two measures rather than requiring a separate
     correction object. The potential of $\mu$
     *relative to $\nu$* -- what the acceptance probability of a proposal drawn from $\nu$ actually
@@ -72,7 +72,7 @@ class PCNAlgorithm(MCMCAlgorithm):
     \rho(u).
     $$
 
-    With `model.reference`/`model.approximation` equal, or `model.approximation` not given (i.e.
+    With `proposal` equal to `model.reference`, or not given (i.e.
     $\nu = \mu_0$), $\rho \equiv 0$ and $\Phi_\nu = \Phi$, recovering the classical pCN sampler
     exactly.
 
@@ -93,44 +93,32 @@ class PCNAlgorithm(MCMCAlgorithm):
         self,
         model: MCMCModel,
         step_width: Annotated[Real, Is[lambda x: 0 < x < 1]],
-        logger: BaseLogger | None = None,
+        proposal: GaussianMeasure | None = None,
     ) -> None:
         r"""Initialize the pCN algorithm.
 
         Args:
-            model (MCMCModel): Target and the reference measure $\mu_0$, plus optionally an
-                alternative Gaussian $\nu$ to propose from instead. If `model.approximation` is
-                given, the proposal is drawn from it, with the correction $\rho$ computed from
-                `model.reference`'s and `model.approximation`'s own potentials. Leave it out (or
-                pass `model.reference` itself) to recover classical pCN exactly.
+            model (MCMCModel): Target and the reference measure $\mu_0$.
             step_width (Real): Proposal scaling $\delta \in (0,1)$. Smaller values give higher
                 acceptance but slower exploration; larger values explore faster until acceptance
                 deteriorates.
-            logger (BaseLogger | None, optional): Logger for a one-time info message noting that
-                the proposal is drawn from `model.approximation` when given. Nothing is logged if
-                `None`. Defaults to `None`.
+            proposal (GaussianMeasure | None, optional): Alternative Gaussian $\nu$, equivalent to
+                $\mu_0$, to propose from, with the correction $\rho$ computed from its own and
+                `model.reference`'s potentials. Defaults to `None`, or pass `model.reference`
+                itself, to recover classical pCN exactly.
         """
         super().__init__(step_width)
         self._target_model = model.target
         self._reference_measure = model.reference
-        self._proposal_measure = (
-            model.approximation if model.approximation is not None else model.reference
-        )
-        if model.approximation is not None and logger is not None:
-            logger.info(
-                "model.approximation given: proposing from it, correcting relative to "
-                "model.reference."
-            )
-        self._current_cache: _PCNStateCache | None = None
-        self._pending_proposal_cache: _PCNStateCache | None = None
+        self._proposal_measure = model.reference if proposal is None else proposal
 
     # ----------------------------------------------------------------------------------------------
     @override
     def _create_proposal(
         self,
-        state: np.ndarray[tuple[int], np.dtype[np.float64]],
+        state: Vector,
         rng: np.random.Generator,
-    ) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+    ) -> Vector:
         random_increment = rng.normal(size=self._proposal_measure.random_vector_size)
         random_increment = self._proposal_measure.apply_covariance_factorization(random_increment)
         mean = self._proposal_measure.mean
@@ -145,46 +133,34 @@ class PCNAlgorithm(MCMCAlgorithm):
     @override
     def _evaluate_acceptance_probability(
         self,
-        current_state: np.ndarray[tuple[int], np.dtype[np.float64]],
-        proposal: np.ndarray[tuple[int], np.dtype[np.float64]],
+        current_state: Vector,
+        proposal: Vector,
     ) -> float:
         if self._current_cache is None:
             self._current_cache = _PCNStateCache(
                 generalized_potential=self._evaluate_generalized_potential(current_state)
             )
         potential_proposal = self._evaluate_generalized_potential(proposal)
-        self._pending_proposal_cache = _PCNStateCache(generalized_potential=potential_proposal)
+        self._pending_cache = _PCNStateCache(generalized_potential=potential_proposal)
         return float(
             min(1.0, np.exp(self._current_cache.generalized_potential - potential_proposal))
         )
 
     # ----------------------------------------------------------------------------------------------
-    @override
-    def _update_cache(self, accepted: bool) -> None:
-        if accepted:
-            self._current_cache = self._pending_proposal_cache
-        self._pending_proposal_cache = None
-
-    # ----------------------------------------------------------------------------------------------
-    def _evaluate_generalized_potential(
-        self, state: np.ndarray[tuple[int], np.dtype[np.float64]]
-    ) -> float:
+    def _evaluate_generalized_potential(self, state: Vector) -> float:
         r"""Evaluate $\Phi_\nu(u) = \Phi(u) - \rho(u)$."""
         return self._target_model.evaluate_potential(state) - self._evaluate_reference_correction(
             state
         )
 
     # ----------------------------------------------------------------------------------------------
-    def _evaluate_reference_correction(
-        self, state: np.ndarray[tuple[int], np.dtype[np.float64]]
-    ) -> float:
+    def _evaluate_reference_correction(self, state: Vector) -> float:
         r"""Evaluate the correction $\rho(u) = \log\frac{d\mu_0}{d\nu}(u)$, up to an additive
-        constant. This is `_proposal_measure.evaluate_cost(state) -
-        _reference_measure.evaluate_cost(state)`, identically $0$ (without evaluating either
-        measure's cost) when the two are the same object, in particular when
-        `model.approximation` was not given, i.e. $\nu = \mu_0$."""
+        constant: the difference of the two measures' negative log-densities at `state`. It is
+        identically $0$ (without evaluating either) when the two are the same object, in particular
+        when `proposal` was not given, i.e. $\nu = \mu_0$."""
         if self._reference_measure is self._proposal_measure:
             return 0.0
-        return self._proposal_measure.evaluate_cost(state) - self._reference_measure.evaluate_cost(
+        return self._proposal_measure.evaluate_negative_log_density(
             state
-        )
+        ) - self._reference_measure.evaluate_negative_log_density(state)

@@ -1,354 +1,301 @@
-r"""Convergence diagnostics for real-valued MCMC chains: autocovariance, ESS, autocorrelation time.
+r"""Convergence diagnostics for real-valued MCMC chains: autocorrelation time, ESS and R-hat.
 
-The estimators follow Vehtari et al. (2021), "Rank-normalization, folding, and localization: An
-improved $\widehat R$ for assessing convergence of MCMC", and are the same as those behind
-`arviz.ess(..., method="mean")`: the autocovariance of each (half-)chain is combined with the
-between-chain variance into the autocorrelation estimate $\hat\rho_k$, which is summed up to
-Geyer's (1992) initial monotone positive sequence of lag pairs,
+The effective sample size and $\widehat R$ are those of Vehtari et al. (2021), "Rank-normalization,
+folding, and localization: An improved $\widehat R$ for assessing convergence of MCMC", computed by
+`arviz_stats` (`method="mean"` and `"identity"` for the ESS, `"split"` and `"identity"` for
+$\widehat R$; no rank normalization). For $M$ chains of length $N$ with autocovariances
+$\hat c_{m,k}$, the within-chain variance is $W = \frac{N}{N-1}\,\overline{\hat c_0}$, the
+between-chain variance $B$ that of the chain means (zero for $M = 1$), $\widehat{\mathrm{var}}^+ =
+\frac{N-1}{N}W + B$, and
 
 $$
-\hat\tau = -1 + 2\sum_{k=0}^{2J-1} \hat\rho_k + \hat\rho_{2J}^{+},
-\qquad
-\mathrm{ESS} = \frac{M N}{\hat\tau},
+\hat\rho_k = 1 - \frac{W - \overline{\hat c_k}}{\widehat{\mathrm{var}}^+}, \qquad
+\widehat R = \sqrt{\widehat{\mathrm{var}}^+ / W}, \qquad
+\mathrm{ESS} = M N / \hat\tau,
 $$
 
-for $M$ chains of length $N$ each. A single chain is split into two halves ($M = 2$), as `arviz`
-does, so that the between-chain variance also detects a drifting chain.
+with the integrated autocorrelation time $\hat\tau = -1 + 2\sum_k \hat\rho_k$ summed over Geyer's
+(1992) initial monotone positive sequence of lag pairs. `arviz_stats` has no autocorrelation time as
+a function of the lag; `compute_autocorrelation_time` computes the partial sums of the same
+$\hat\rho_k$ itself.
 
-In contrast to `arviz`, which needs the whole chain in memory (an `xarray` object), the
-autocovariance is computed by streaming over blocks of samples, so that a disk-backed chain, e.g.
-a Zarr array from [`ZarrStorage`][ls_bayesian.mcmc.storage.ZarrStorage], never has to fit in
-memory. Only lags up to a given `max_lag` are accumulated; if the lag-pair sum has not turned
-non-positive by then, the estimate is flagged as `truncated`.
+Every diagnostic takes a sequence of chains of shape `(num_samples, num_components)`, one array per
+chain; a single chain is `[chain]`. With `split=True` (the default), each chain is first cut into
+two halves that are treated as chains of their own, so that the between-chain variance also detects
+a chain that drifts, and $\widehat R$ is defined for a single chain.
 
-Not provided: the rank-normalized bulk/tail ESS and $\widehat R$ of Vehtari et al. They need
-global ranks of every component, which cannot be streamed.
+The full time series of a block of components is loaded at once, so that the autocovariance at
+*all* lags follows from one FFT per component and series, with no cap on the lag. Memory is
+$O(M N b)$ for a block of `component_block_size` $= b$ components, and the chains can be disk-backed
+arrays, e.g. from [`ZarrStorage`][ls_bayesian.mcmc.storage.ZarrStorage], whose components are read
+block by block.
 
-Classes:
-    AutocovarianceEstimate: Mean and autocovariance of one chain segment.
-    EffectiveSampleSizeResult: Effective sample size and autocorrelation time per component.
+Not provided: the rank-normalized bulk/tail ESS and $\widehat R$ of Vehtari et al. They need global
+ranks of every component of all chains.
 
 Functions:
-    compute_autocovariance: Mean and autocovariance of a chain segment, streamed over blocks.
-    compute_autocorrelation: Autocorrelation function of a chain segment.
-    compute_effective_sample_size_from_autocovariances: Effective sample size from the
-        autocovariances of chains.
-    compute_split_chain_effective_sample_size: Effective sample size of one chain, split into two
-        halves.
+    compute_autocorrelation_time: Integrated autocorrelation time as a function of the lag.
+    compute_effective_sample_size: Effective sample size.
+    compute_r_hat: Potential scale reduction factor $\widehat R$.
 """
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Sequence
 
 import numpy as np
+import zarr
+from arviz_stats.base import array_stats
+from scipy import fft
 
-from ls_bayesian.mcmc.storage import SampleStore
+from ls_bayesian.mcmc.measures import Vector
+from ls_bayesian.mcmc.storage import SampleArray
 
-# Number of samples read at once when streaming over a chain.
-DEFAULT_BLOCK_SIZE = 1000
+# Number of components whose full time series are loaded at once.
+_DEFAULT_COMPONENT_BLOCK_SIZE = 64
 
 # Smallest number of samples per (half-)chain for which the estimators are defined: they use the
 # lag-pair sums and `N - 1` in the variance. Same as the minimum `arviz` accepts.
-MINIMUM_NUM_SAMPLES_PER_CHAIN = 4
+_MINIMUM_NUM_SAMPLES_PER_CHAIN = 4
 
 
 # ==================================================================================================
-@dataclass(frozen=True)
-class AutocovarianceEstimate:
-    r"""Mean and autocovariance of one chain segment, per component.
+def compute_autocorrelation_time(
+    chains: Sequence[SampleArray],
+    burn_in: int = 0,
+    split: bool = True,
+    component_block_size: int | None = None,
+) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    r"""Compute the integrated autocorrelation time as a function of the lag.
 
-    Attributes:
-        mean (np.ndarray): Sample mean $\bar x$ of each component, shape `(num_components,)`.
-        autocovariance (np.ndarray): Biased autocovariance estimate
-            $\hat c_k = \frac{1}{N}\sum_{t=0}^{N-1-k}(x_t - \bar x)(x_{t+k} - \bar x)$ for lags
-            $k = 0, \dots, K$, shape `(K + 1, num_components)`. The factor $1/N$ (not
-            $1/(N - k)$) keeps the estimated autocorrelation sequence positive semidefinite.
-        num_samples (int): Number of samples $N$ of the segment.
+    The partial sums $\hat\tau(K) = -1 + 2\sum_{k=0}^{K}\hat\rho_k$ of the pooled autocorrelation
+    estimate (see the module docstring), without the truncation of
+    `compute_effective_sample_size`. For a converged estimate, $\hat\tau(K)$ levels off at the
+    autocorrelation time; it keeps drifting (and eventually adds noise) if the chains are too short
+    for it.
+
+    Args:
+        chains (Sequence[SampleArray]): Chains of equal shape `(num_samples, num_components)`.
+        burn_in (int, optional): Number of leading samples to discard per chain. Defaults to `0`.
+        split (bool, optional): Whether to split every chain into two halves. Defaults to `True`.
+        component_block_size (int | None, optional): Number of components loaded at once.
+            Defaults to `None`: the component chunk size of a Zarr array, else
+            `_DEFAULT_COMPONENT_BLOCK_SIZE`.
+
+    Returns:
+        np.ndarray: $\hat\tau(K)$ for all lags $K = 0, \dots, N - 1$ of a (half-)chain, shape
+            `(num_samples, num_components)`.
+
+    Raises:
+        ValueError: As `compute_effective_sample_size`.
     """
 
-    mean: np.ndarray[tuple[int], np.dtype[np.float64]]
-    autocovariance: np.ndarray[tuple[int, int], np.dtype[np.float64]]
-    num_samples: int
+    def time_by_lag(stack: np.ndarray) -> np.ndarray:
+        return -1.0 + 2.0 * np.cumsum(_compute_pooled_autocorrelation(stack), axis=0)
+
+    _validate_chains(chains, burn_in, split)
+    return _map_over_component_blocks(chains, burn_in, split, component_block_size, time_by_lag)
+
+
+# ==================================================================================================
+def compute_effective_sample_size(
+    chains: Sequence[SampleArray],
+    burn_in: int = 0,
+    split: bool = True,
+    component_block_size: int | None = None,
+) -> Vector:
+    r"""Compute the effective sample size $\mathrm{ESS} = M N / \hat\tau$ of $M$ chains.
+
+    Computed by `arviz_stats` from the Geyer-truncated sum of the pooled autocorrelation estimate
+    (see the module docstring), over all lags of the chains. The autocorrelation time is bounded
+    below by $1/\log_{10}(M N)$, which keeps the ESS finite for strongly anticorrelated chains.
+    $M N$ is the number of samples of all (half-)chains, so that $\hat\tau = M N / \mathrm{ESS}$.
+
+    Args:
+        chains (Sequence[SampleArray]): Chains of equal shape `(num_samples, num_components)`; a
+            single chain is `[chain]`.
+        burn_in (int, optional): Number of leading samples to discard per chain. Defaults to `0`.
+        split (bool, optional): Whether to split every chain into two halves, as `arviz` does.
+            Defaults to `True`.
+        component_block_size (int | None, optional): Number of components loaded at once.
+            Defaults to `None`: the component chunk size of a Zarr array, else
+            `_DEFAULT_COMPONENT_BLOCK_SIZE`.
+
+    Returns:
+        np.ndarray: The effective sample size, shape `(num_components,)`.
+
+    Raises:
+        ValueError: If there is no chain, a chain is not 2D, the chains differ in shape, `burn_in`
+            is not in `[0, num_samples)`, a (half-)chain has fewer than
+            `_MINIMUM_NUM_SAMPLES_PER_CHAIN` samples, or `component_block_size` is not positive.
+    """
+
+    def effective_sample_size(stack: np.ndarray) -> np.ndarray:
+        return array_stats.ess(
+            np.moveaxis(stack, -1, 0), chain_axis=-2, draw_axis=-1, method="identity"
+        )
+
+    _validate_chains(chains, burn_in, split)
+    return _map_over_component_blocks(
+        chains, burn_in, split, component_block_size, effective_sample_size
+    )
+
+
+# ==================================================================================================
+def compute_r_hat(
+    chains: Sequence[SampleArray],
+    burn_in: int = 0,
+    split: bool = True,
+    component_block_size: int | None = None,
+) -> Vector:
+    r"""Compute the potential scale reduction factor $\widehat R$.
+
+    $\widehat R = \sqrt{\widehat{\mathrm{var}}^+/W}$ per component.
+
+    Not rank-normalized (see the module docstring). Values close to one indicate that the chains
+    (or halves) agree in mean and variance; Vehtari et al. recommend $\widehat R < 1.01$.
+
+    Args:
+        chains (Sequence[SampleArray]): Chains of equal shape `(num_samples, num_components)`.
+        burn_in (int, optional): Number of leading samples to discard per chain. Defaults to `0`.
+        split (bool, optional): Whether to split every chain into two halves. Defaults to `True`.
+        component_block_size (int | None, optional): Number of components loaded at once.
+            Defaults to `None`: the component chunk size of a Zarr array, else
+            `_DEFAULT_COMPONENT_BLOCK_SIZE`.
+
+    Returns:
+        np.ndarray: $\widehat R$, shape `(num_components,)`.
+
+    Raises:
+        ValueError: As `compute_effective_sample_size`, or if fewer than two chains remain (after
+            the split): the between-chain variance is undefined for one.
+    """
+
+    def r_hat(stack: np.ndarray) -> np.ndarray:
+        return array_stats.rhat(
+            np.moveaxis(stack, -1, 0), chain_axis=-2, draw_axis=-1, method="identity"
+        )
+
+    _validate_chains(chains, burn_in, split)
+    if len(chains) * (2 if split else 1) < 2:
+        raise ValueError("R-hat needs at least two chains; use split=True for a single chain.")
+    return _map_over_component_blocks(chains, burn_in, split, component_block_size, r_hat)
+
+
+# ==================================================================================================
+def _validate_chains(chains: Sequence[SampleArray], burn_in: int, split: bool) -> int:
+    """Validate the chains and the burn-in; return the number of samples per (half-)chain."""
+    if len(chains) == 0:
+        raise ValueError("At least one chain is needed.")
+    if any(len(chain.shape) != 2 for chain in chains):
+        raise ValueError(
+            f"Every chain must have shape (num_samples, num_components), got "
+            f"{[chain.shape for chain in chains]}."
+        )
+    if any(chain.shape != chains[0].shape for chain in chains):
+        raise ValueError(f"All chains must have the same shape, got {[c.shape for c in chains]}.")
+    num_chain_samples = chains[0].shape[0]
+    if not 0 <= burn_in < num_chain_samples:
+        raise ValueError(f"burn_in must be in [0, {num_chain_samples}), got {burn_in}.")
+    num_samples = (num_chain_samples - burn_in) // (2 if split else 1)
+    if num_samples < _MINIMUM_NUM_SAMPLES_PER_CHAIN:
+        raise ValueError(
+            f"After the burn-in of {burn_in}, a {'half-' if split else ''}chain has {num_samples} "
+            f"samples; need at least {_MINIMUM_NUM_SAMPLES_PER_CHAIN}."
+        )
+    return num_samples
 
 
 # --------------------------------------------------------------------------------------------------
-@dataclass(frozen=True)
-class EffectiveSampleSizeResult:
-    r"""Effective sample size and integrated autocorrelation time per component.
+def _map_over_component_blocks(
+    chains: Sequence[SampleArray],
+    burn_in: int,
+    split: bool,
+    component_block_size: int | None,
+    function: Callable[[np.ndarray], np.ndarray],
+) -> np.ndarray:
+    """Apply `function` to the stacked series of each block of components, and join the results.
 
-    Attributes:
-        effective_sample_size (np.ndarray): $\mathrm{ESS} = M N / \hat\tau$, shape
-            `(num_components,)`. `nan` for a component that is constant.
-        integrated_autocorrelation_time (np.ndarray): $\hat\tau$, the number of correlated
-            samples that carry the information of one independent sample, shape
-            `(num_components,)`. It is bounded below by $1/\log_{10}(M N)$ (the clamp of `arviz`,
-            which keeps the ESS finite for strongly anticorrelated chains).
-        truncated (np.ndarray): Boolean, shape `(num_components,)`. `True` if the lag-pair sum
-            had not turned non-positive within the available lags, so that $\hat\tau$ misses the
-            contribution of longer lags and the ESS is an upper bound; repeat with a larger
-            `max_lag`.
-        num_samples (int): Total number of samples $M N$ of all chains.
+    `function` gets the series of one block of components as an array of shape
+    `(num_series, num_samples, block_size)` and returns an array whose last axis are the components
+    of the block.
     """
+    if component_block_size is None:
+        component_block_size = (
+            chains[0].chunks[1]
+            if isinstance(chains[0], zarr.Array)
+            else _DEFAULT_COMPONENT_BLOCK_SIZE
+        )
+    if component_block_size <= 0:
+        raise ValueError(f"component_block_size must be positive, got {component_block_size}.")
+    num_components = chains[0].shape[1]
+    results = [
+        function(stack)
+        for stack in _iterate_series_blocks(chains, burn_in, split, component_block_size)
+    ]
+    return np.concatenate(results, axis=-1) if num_components > 0 else np.empty(0)
 
-    effective_sample_size: np.ndarray[tuple[int], np.dtype[np.float64]]
-    integrated_autocorrelation_time: np.ndarray[tuple[int], np.dtype[np.float64]]
-    truncated: np.ndarray[tuple[int], np.dtype[np.bool_]]
-    num_samples: int
+
+# --------------------------------------------------------------------------------------------------
+def _iterate_series_blocks(
+    chains: Sequence[SampleArray], burn_in: int, split: bool, component_block_size: int
+) -> Iterator[np.ndarray]:
+    """The series of each block of components, shape `(num_series, num_samples, block_size)`."""
+    num_chain_samples, num_components = chains[0].shape
+    num_samples = (num_chain_samples - burn_in) // (2 if split else 1)
+    for first in range(0, num_components, component_block_size):
+        components = slice(first, min(first + component_block_size, num_components))
+        series = []
+        for chain in chains:
+            block = np.asarray(chain[burn_in:, components], dtype=np.float64)
+            if split:
+                # The middle sample of an odd length is dropped, as in `arviz`.
+                series.extend([block[:num_samples], block[block.shape[0] - num_samples :]])
+            else:
+                series.append(block)
+        yield np.stack(series)
 
 
-# ==================================================================================================
-def compute_autocovariance(
-    chain: SampleStore,
-    max_lag: int,
-    start: int = 0,
-    stop: int | None = None,
-    block_size: int = DEFAULT_BLOCK_SIZE,
-) -> AutocovarianceEstimate:
-    r"""Compute the mean and autocovariance of `chain[start:stop]`, streamed over blocks.
+# --------------------------------------------------------------------------------------------------
+def _compute_autocovariance(stack: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    r"""The biased autocovariance at all lags of each series, by FFT.
 
-    Two passes over the segment: the first for the mean, the second for the products of the
-    centered samples at lags $0, \dots, K$. Between blocks, the last $K$ centered samples are
-    carried over, so that the result does not depend on `block_size`. Memory is
-    $O((\text{block\_size} + K)\, d)$ and independent of the chain length; the work is
-    $O(N K d)$.
+    $\hat c_k = \frac{1}{N}\sum_{t=0}^{N-1-k}(x_t - \bar x)(x_{t+k} - \bar x)$ is the inverse
+    transform of the power spectrum of the centered, zero-padded series (Wiener-Khinchin); the
+    padding to at least $2N - 1$ avoids circular wrap-around.
 
     Args:
-        chain (SampleStore): Chain, shape `(num_samples, num_components)`.
-        max_lag (int): Largest lag $K$ to accumulate; must be smaller than the segment length.
-        start (int): First sample of the segment. Defaults to `0`.
-        stop (int | None): End of the segment (exclusive). Defaults to the end of the chain.
-        block_size (int): Number of samples read at once. Defaults to `DEFAULT_BLOCK_SIZE`.
+        stack (np.ndarray): Series, shape `(num_series, num_samples, block_size)`.
 
     Returns:
-        AutocovarianceEstimate: Mean and autocovariance of the segment.
-
-    Raises:
-        ValueError: If the chain is not 2D, the segment is not inside the chain, `max_lag` is
-            negative or not smaller than the segment length, or `block_size` is not positive.
+        tuple[np.ndarray, np.ndarray]: The autocovariances, same shape as `stack`, and the series
+            means, shape `(num_series, block_size)`.
     """
-    if len(chain.shape) != 2:
-        raise ValueError(f"chain must have shape (num_samples, num_components), got {chain.shape}.")
-    num_chain_samples, num_components = chain.shape
-    stop = num_chain_samples if stop is None else stop
-    if not 0 <= start < stop <= num_chain_samples:
-        raise ValueError(
-            f"The segment [{start}, {stop}) must be non-empty and inside the chain of "
-            f"{num_chain_samples} samples."
-        )
-    num_samples = stop - start
-    if not 0 <= max_lag < num_samples:
-        raise ValueError(f"max_lag must be in [0, {num_samples}), got {max_lag}.")
-    if block_size <= 0:
-        raise ValueError(f"block_size must be positive, got {block_size}.")
-
-    block_starts = range(start, stop, block_size)
-
-    def read_block(block_start: int) -> np.ndarray:
-        block = chain[block_start : min(block_start + block_size, stop)]
-        return np.asarray(block, dtype=np.float64)
-
-    sample_sum = np.zeros(num_components)
-    for block_start in block_starts:
-        sample_sum += read_block(block_start).sum(axis=0)
-    mean = sample_sum / num_samples
-
-    lagged_product_sums = np.zeros((max_lag + 1, num_components))
-    carried_samples = np.empty((0, num_components))
-    for block_start in block_starts:
-        centered_block = read_block(block_start) - mean
-        extended = np.concatenate([carried_samples, centered_block], axis=0)
-        num_carried = carried_samples.shape[0]
-        # Each pair (t, t + lag) is counted in the block that holds t + lag; its partner t is in
-        # the block or among the carried samples, since `max_lag` samples are carried.
-        for lag in range(max_lag + 1):
-            first_row = max(num_carried, lag)
-            if first_row >= extended.shape[0]:
-                continue  # no pair with its later element in this block
-            lagged_product_sums[lag] += np.einsum(
-                "ij,ij->j",
-                extended[first_row:],
-                extended[first_row - lag : extended.shape[0] - lag],
-            )
-        # Clamped: a negative start would count from the end instead of keeping all rows.
-        carried_samples = (
-            extended[max(extended.shape[0] - max_lag, 0) :] if max_lag > 0 else extended[:0]
-        )
-
-    return AutocovarianceEstimate(mean, lagged_product_sums / num_samples, num_samples)
+    num_samples = stack.shape[1]
+    means = stack.mean(axis=1)
+    padded_length = fft.next_fast_len(2 * num_samples - 1, real=True)
+    spectrum = fft.rfft(stack - means[:, None, :], n=padded_length, axis=1)
+    autocovariance = fft.irfft(spectrum.real**2 + spectrum.imag**2, n=padded_length, axis=1)
+    return autocovariance[:, :num_samples, :] / num_samples, means
 
 
-# ==================================================================================================
-def compute_autocorrelation(
-    chain: SampleStore,
-    max_lag: int,
-    start: int = 0,
-    stop: int | None = None,
-    block_size: int = DEFAULT_BLOCK_SIZE,
-) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
-    r"""Compute the autocorrelation function $\hat\rho_k = \hat c_k / \hat c_0$ of a chain segment.
-
-    The ordinary single-chain estimate over the whole segment, from the biased autocovariance of
-    `compute_autocovariance` (so $|\hat\rho_k| \le 1$ and $\hat\rho_0 = 1$). It is not the
-    split-chain estimate inside `compute_effective_sample_size_from_autocovariances`, which also
-    contains the variance of the half-chain means and is not meant to be read as a function of the
-    lag.
+# --------------------------------------------------------------------------------------------------
+def _compute_pooled_autocorrelation(stack: np.ndarray) -> np.ndarray:
+    r"""The pooled autocorrelation estimate $\hat\rho_k$ of Vehtari et al. (2021), see the module
+    docstring, at all lags.
 
     Args:
-        chain (SampleStore): Chain, shape `(num_samples, num_components)`.
-        max_lag (int): Largest lag $K$; must be smaller than the segment length.
-        start (int): First sample of the segment. Defaults to `0`.
-        stop (int | None): End of the segment (exclusive). Defaults to the end of the chain.
-        block_size (int): Number of samples read at once. Defaults to `DEFAULT_BLOCK_SIZE`.
+        stack (np.ndarray): Series, shape `(num_series, num_samples, block_size)`.
 
     Returns:
-        np.ndarray: Autocorrelation, shape `(K + 1, num_components)`; `nan` for a constant
-            component.
-
-    Raises:
-        ValueError: As `compute_autocovariance`.
+        np.ndarray: $\hat\rho_k$ with $\hat\rho_0 := 1$, shape `(num_samples, block_size)`.
     """
-    autocovariance = compute_autocovariance(chain, max_lag, start, stop, block_size).autocovariance
-    with np.errstate(divide="ignore", invalid="ignore"):
-        autocorrelation = autocovariance / autocovariance[0]
-    autocorrelation[:, autocovariance[0] == 0.0] = np.nan
-    return autocorrelation
-
-
-# ==================================================================================================
-def compute_effective_sample_size_from_autocovariances(
-    chain_estimates: Sequence[AutocovarianceEstimate],
-) -> EffectiveSampleSizeResult:
-    r"""Compute the effective sample size from the autocovariances of $M$ chains of equal length.
-
-    With the within-chain variance $W = \frac{N}{N-1}\,\overline{\hat c_0}$ (average over chains),
-    the between-chain variance $B$ of the chain means (the sample variance with $M - 1$ degrees of
-    freedom, zero for $M = 1$) and $\widehat{\mathrm{var}}^+ = \frac{N-1}{N}W + B$, the
-    autocorrelation estimate is
-    $\hat\rho_k = 1 - (W - \overline{\hat c_k}) / \widehat{\mathrm{var}}^+$, with $\hat\rho_0 := 1$.
-    The sum runs over the lag pairs $P_j = \hat\rho_{2j} + \hat\rho_{2j+1}$ before the first
-    non-positive one, made monotone by $P_j \leftarrow \min(P_j, P_{j-1})$ (Geyer's initial monotone
-    sequence); the first lag of the terminating pair is added if positive (as `arviz` does).
-    Everything is vectorized over the components.
-
-    Args:
-        chain_estimates (Sequence[AutocovarianceEstimate]): One estimate per chain, all with the
-            same number of samples, number of components and lags.
-
-    Returns:
-        EffectiveSampleSizeResult: Effective sample size and autocorrelation time per component.
-
-    Raises:
-        ValueError: If there is no estimate, the estimates differ in shape, or the chains have
-            fewer than `MINIMUM_NUM_SAMPLES_PER_CHAIN` samples or fewer than two lags.
-    """
-    if len(chain_estimates) == 0:
-        raise ValueError("At least one chain estimate is needed.")
-    reference = chain_estimates[0]
-    num_samples_per_chain = reference.num_samples
-    if any(
-        estimate.num_samples != num_samples_per_chain
-        or estimate.autocovariance.shape != reference.autocovariance.shape
-        for estimate in chain_estimates
-    ):
-        raise ValueError("All chain estimates must have the same number of samples and lags.")
-    if num_samples_per_chain < MINIMUM_NUM_SAMPLES_PER_CHAIN:
-        raise ValueError(
-            f"Each chain needs at least {MINIMUM_NUM_SAMPLES_PER_CHAIN} samples, "
-            f"got {num_samples_per_chain}."
-        )
-    num_lags = reference.autocovariance.shape[0]
-    num_lag_pairs = num_lags // 2
-    if num_lag_pairs < 1:
-        raise ValueError(f"At least lags 0 and 1 are needed, got max_lag {num_lags - 1}.")
-
-    num_chains = len(chain_estimates)
-    mean_autocovariance = np.mean([estimate.autocovariance for estimate in chain_estimates], axis=0)
-    within_chain_variance = (
-        mean_autocovariance[0] * num_samples_per_chain / (num_samples_per_chain - 1)
-    )
-    total_variance_estimate = (
-        within_chain_variance * (num_samples_per_chain - 1) / (num_samples_per_chain)
-    )
-    if num_chains > 1:
-        chain_means = np.stack([estimate.mean for estimate in chain_estimates], axis=0)
-        total_variance_estimate = total_variance_estimate + np.var(chain_means, axis=0, ddof=1)
-
-    num_samples_total = num_chains * num_samples_per_chain
-    with np.errstate(divide="ignore", invalid="ignore"):
-        autocorrelation = 1.0 - (within_chain_variance - mean_autocovariance) / (
-            total_variance_estimate
-        )
+    num_series, num_samples, _ = stack.shape
+    autocovariance, means = _compute_autocovariance(stack)
+    mean_autocovariance = autocovariance.mean(axis=0)
+    within_variance = mean_autocovariance[0] * num_samples / (num_samples - 1)
+    # (N - 1) / N * W is the mean biased variance itself.
+    total_variance = mean_autocovariance[0].copy()
+    if num_series > 1:
+        total_variance += np.var(means, axis=0, ddof=1)
+    autocorrelation = 1.0 - (within_variance - mean_autocovariance) / total_variance
     autocorrelation[0] = 1.0
-
-    lag_pair_sums = (
-        autocorrelation[0 : 2 * num_lag_pairs : 2] + autocorrelation[1 : 2 * num_lag_pairs : 2]
-    )
-    is_terminating = lag_pair_sums <= 0.0
-    truncated = ~is_terminating.any(axis=0)
-    num_summed_pairs = np.where(truncated, num_lag_pairs, is_terminating.argmax(axis=0))
-    summed = np.arange(num_lag_pairs)[:, None] < num_summed_pairs
-    monotone_pair_sums = np.minimum.accumulate(lag_pair_sums, axis=0)
-    # The first lag of the terminating pair; there is none for a truncated sequence.
-    terminating_lag = np.minimum(2 * num_summed_pairs, 2 * num_lag_pairs - 1)
-    first_terminating_autocorrelation = np.take_along_axis(
-        autocorrelation, terminating_lag[None, :], axis=0
-    )[0]
-    extra_term = np.where(~truncated & (first_terminating_autocorrelation > 0.0), 1.0, 0.0)
-    extra_term = extra_term * first_terminating_autocorrelation
-
-    autocorrelation_time = -1.0 + 2.0 * (monotone_pair_sums * summed).sum(axis=0) + extra_term
-    autocorrelation_time = np.maximum(autocorrelation_time, 1.0 / np.log10(num_samples_total))
-    is_constant = ~(total_variance_estimate > 0.0)
-    autocorrelation_time = np.where(is_constant, np.nan, autocorrelation_time)
-    return EffectiveSampleSizeResult(
-        effective_sample_size=num_samples_total / autocorrelation_time,
-        integrated_autocorrelation_time=autocorrelation_time,
-        truncated=truncated & ~is_constant,
-        num_samples=num_samples_total,
-    )
-
-
-# ==================================================================================================
-def compute_split_chain_effective_sample_size(
-    chain: SampleStore,
-    max_lag: int,
-    burn_in: int = 0,
-    block_size: int = DEFAULT_BLOCK_SIZE,
-) -> EffectiveSampleSizeResult:
-    """Estimate the effective sample size of one chain, split into two halves.
-
-    After discarding `burn_in` samples, the chain is split into its first and last
-    `(num_samples - burn_in) // 2` samples (a middle sample is dropped for an odd length, as in
-    `arviz`) and the halves are treated as two chains; see
-    `compute_effective_sample_size_from_autocovariances`. Reads the halves in two passes each; see
-    `compute_autocovariance`.
-
-    Args:
-        chain (SampleStore): Chain, shape `(num_samples, num_components)`.
-        max_lag (int): Largest lag to accumulate, smaller than the half-chain length.
-        burn_in (int): Number of leading samples to discard. Defaults to `0`.
-        block_size (int): Number of samples read at once. Defaults to `DEFAULT_BLOCK_SIZE`.
-
-    Returns:
-        EffectiveSampleSizeResult: Effective sample size and autocorrelation time per component.
-
-    Raises:
-        ValueError: If `burn_in` is outside the chain, the half-chains are shorter than
-            `MINIMUM_NUM_SAMPLES_PER_CHAIN`, or `max_lag` is not smaller than their length.
-    """
-    num_chain_samples = chain.shape[0]
-    if not 0 <= burn_in < num_chain_samples:
-        raise ValueError(f"burn_in must be in [0, {num_chain_samples}), got {burn_in}.")
-    half_length = (num_chain_samples - burn_in) // 2
-    if half_length < MINIMUM_NUM_SAMPLES_PER_CHAIN:
-        raise ValueError(
-            f"After the burn-in of {burn_in}, {num_chain_samples - burn_in} samples are left; "
-            f"need at least {2 * MINIMUM_NUM_SAMPLES_PER_CHAIN} to split the chain."
-        )
-    first_half = compute_autocovariance(
-        chain, max_lag, start=burn_in, stop=burn_in + half_length, block_size=block_size
-    )
-    second_half = compute_autocovariance(
-        chain, max_lag, start=num_chain_samples - half_length, block_size=block_size
-    )
-    return compute_effective_sample_size_from_autocovariances([first_half, second_half])
+    return autocorrelation

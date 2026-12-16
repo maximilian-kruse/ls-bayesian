@@ -4,14 +4,7 @@ import numpy as np
 import pytest
 import zarr
 
-from ls_bayesian.mcmc.storage import (
-    MappedSampleStore,
-    NumpyStorage,
-    SampleStore,
-    ZarrStorage,
-    iterate_sample_blocks,
-    open_zarr_samples,
-)
+from ls_bayesian.mcmc.storage import NumpyStorage, ZarrStorage
 
 pytestmark = pytest.mark.unit
 
@@ -171,101 +164,70 @@ def test_zarr_storage_rejects_non_positive_chunk_or_buffer_size(
 
 
 # ==================================================================================================
-def test_open_zarr_samples_reads_what_zarr_storage_wrote(tmp_path: Path) -> None:
+def test_open_samples_reads_what_zarr_storage_wrote(tmp_path: Path) -> None:
     storage_under_test = ZarrStorage(tmp_path / "samples.zarr", chunk_size=2)
     samples = np.arange(10.0).reshape(5, 2)
     for sample in samples:
         storage_under_test.store(sample)
 
-    opened = open_zarr_samples(tmp_path / "samples.zarr")
+    opened = ZarrStorage.open_samples(tmp_path / "samples.zarr")
 
     np.testing.assert_array_equal(opened[:], samples)
 
 
 # --------------------------------------------------------------------------------------------------
-def test_open_zarr_samples_rejects_missing_store_and_store_without_samples(tmp_path: Path) -> None:
+def test_open_samples_rejects_missing_store_and_store_without_samples(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="No Zarr store"):
-        open_zarr_samples(tmp_path / "missing.zarr")
+        ZarrStorage.open_samples(tmp_path / "missing.zarr")
     ZarrStorage(tmp_path / "empty.zarr", chunk_size=2)
     with pytest.raises(FileNotFoundError, match="holds no samples"):
-        open_zarr_samples(tmp_path / "empty.zarr")
+        ZarrStorage.open_samples(tmp_path / "empty.zarr")
 
 
 # ==================================================================================================
-def test_numpy_and_zarr_arrays_satisfy_sample_store_protocol(tmp_path: Path) -> None:
-    zarr_array = zarr.create_array(tmp_path / "samples.zarr", shape=(3, 2), dtype=np.float64)
+def test_zarr_storage_component_chunk_size_sets_on_disk_chunking(tmp_path: Path) -> None:
+    storage_under_test = ZarrStorage(tmp_path, chunk_size=7, buffer_size=1, component_chunk_size=3)
 
-    assert isinstance(np.zeros((3, 2)), SampleStore)
-    assert isinstance(zarr_array, SampleStore)
-    assert not isinstance(object(), SampleStore)
+    storage_under_test.store(np.zeros(10))
 
-
-# ==================================================================================================
-@pytest.mark.parametrize("block_size", [1, 3, 7, 10, 100])
-def test_iterate_sample_blocks_concatenates_to_samples_after_burn_in(block_size: int) -> None:
-    samples = np.arange(20.0).reshape(10, 2)
-
-    blocks = list(iterate_sample_blocks(samples, burn_in=2, block_size=block_size))
-
-    assert all(0 < block.shape[0] <= block_size for block in blocks)
-    np.testing.assert_array_equal(np.concatenate(blocks), samples[2:])
+    assert storage_under_test.values.chunks == (7, 3)
 
 
 # --------------------------------------------------------------------------------------------------
-def test_iterate_sample_blocks_reads_zarr_store_like_numpy_array(tmp_path: Path) -> None:
-    samples = np.random.default_rng(0).normal(size=(25, 3))
-    zarr_array = zarr.create_array(tmp_path / "samples.zarr", shape=samples.shape, dtype=np.float64)
-    zarr_array[:] = samples
+def test_zarr_storage_component_chunk_is_not_larger_than_the_sample_dimension(
+    tmp_path: Path,
+) -> None:
+    storage_under_test = ZarrStorage(tmp_path, chunk_size=7, component_chunk_size=50)
 
-    blocks = list(iterate_sample_blocks(zarr_array, burn_in=4, block_size=6))
+    storage_under_test.store(np.zeros(10))
 
-    assert all(isinstance(block, np.ndarray) for block in blocks)
-    np.testing.assert_array_equal(np.concatenate(blocks), samples[4:])
-
-
-# --------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize(
-    ("arguments", "message"),
-    [
-        ({"burn_in": -1}, "burn_in"),
-        ({"burn_in": 5}, "burn_in"),
-        ({"burn_in": 6}, "burn_in"),
-        ({"block_size": 0}, "block_size"),
-        ({"block_size": -3}, "block_size"),
-    ],
-)
-def test_iterate_sample_blocks_rejects_invalid_arguments(arguments: dict, message: str) -> None:
-    with pytest.raises(ValueError, match=message):
-        next(iterate_sample_blocks(np.zeros((5, 2)), **arguments))
-
-
-# ==================================================================================================
-def test_mapped_sample_store_applies_transform_to_every_slice() -> None:
-    samples = np.arange(12.0).reshape(6, 2)
-
-    mapped = MappedSampleStore(samples, lambda block: block**2)
-
-    assert mapped.shape == samples.shape
-    np.testing.assert_allclose(mapped[1:4], samples[1:4] ** 2)
-    np.testing.assert_allclose(mapped[:], samples**2)
+    assert storage_under_test.values.chunks == (7, 10)
 
 
 # --------------------------------------------------------------------------------------------------
-def test_mapped_sample_store_streams_through_iterate_sample_blocks() -> None:
-    samples = np.random.default_rng(1).normal(size=(17, 3))
+def test_zarr_storage_defaults_to_one_chunk_along_the_components(tmp_path: Path) -> None:
+    storage_under_test = ZarrStorage(tmp_path, chunk_size=7)
 
-    mapped = MappedSampleStore(samples, np.sin)
-    blocks = list(iterate_sample_blocks(mapped, burn_in=3, block_size=5))
+    storage_under_test.store(np.zeros(10))
 
-    np.testing.assert_allclose(np.concatenate(blocks), np.sin(samples[3:]))
-    assert isinstance(mapped, SampleStore)
+    assert storage_under_test.values.chunks == (7, 10)
 
 
 # --------------------------------------------------------------------------------------------------
-def test_mapped_sample_store_does_not_modify_base_samples() -> None:
-    samples = np.arange(6.0).reshape(3, 2)
-    original = samples.copy()
+def test_zarr_storage_rejects_component_chunk_size_mismatching_existing_store(
+    tmp_path: Path,
+) -> None:
+    first_storage = ZarrStorage(tmp_path, chunk_size=4, component_chunk_size=3)
+    first_storage.store(np.zeros(10))
 
-    MappedSampleStore(samples, lambda block: block * 2.0)[:]
+    with pytest.raises(ValueError, match="component_chunk_size 5"):
+        ZarrStorage(tmp_path, chunk_size=4, component_chunk_size=5)
 
-    np.testing.assert_array_equal(samples, original)
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("component_chunk_size", [0, -1])
+def test_zarr_storage_rejects_non_positive_component_chunk_size(
+    tmp_path: Path, component_chunk_size: int
+) -> None:
+    with pytest.raises(ValueError, match="component_chunk_size"):
+        ZarrStorage(tmp_path, chunk_size=4, component_chunk_size=component_chunk_size)

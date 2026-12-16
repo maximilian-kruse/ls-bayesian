@@ -37,11 +37,12 @@ test helpers) wire concrete pieces together.
   globalizes it (subpackage `components/globalization/`: `generic.py`, `line_search.py`, `trust_region.py`; the
   line searches are shared with L-BFGS): `LineSearchGlobalization` (any `LineSearchStrategy`)
   or `TrustRegionGlobalization` (Steihaug: CG stops at the radius, ratio test, hIPPYlib thresholds).
-- `mcmc/`: `Sampler` drives `MCMCAlgorithm`s (pCN, MALA, pMALA, PHMC); proposal
-  reference measure (`measures.py`) is deliberately separate from `GaussianPrior`. `PHMCAlgorithm` is
-  the infinity-mHMC of Beskos et al. (2017) with a fixed Gaussian `approximation` as mass matrix
-  (leapfrog of angle `step_width`, `num_steps` steps, optional step angle `jitter`); `integrate`
-  gives a trajectory with its energy error, also after every step.
+- `mcmc/`: `Sampler` drives `MCMCAlgorithm`s (pCN, MALA, HMC); proposal
+  reference measure (`measures.py`) is deliberately separate from `GaussianPrior`. `MALAAlgorithm`
+  and `HMCAlgorithm` take an optional fixed Gaussian `preconditioner` $K$ (`None` = the reference
+  $C$); `preconditioning.py` expresses their drift through $P = K^{-1} - C^{-1}$, so
+  plain MALA/HMC apply no precision operator. `HMCAlgorithm` is the infinity-mHMC of Beskos et al.
+  (2017) (leapfrog of angle `step_width`, `num_steps` steps, optional step angle `jitter`).
 - `lowrank/`: low-rank Laplace approximation of the posterior. `eigensolvers.py` solves the
   generalized problem `H v = lambda Q v` matrix-free (`GeneralizedEigensolver` strategies:
   `LanczosSolver` via ARPACK, `RandomizedDoublePassSolver` with `2(k+p)` Hessian products,
