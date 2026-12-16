@@ -72,8 +72,14 @@ intersphinx_timeout = 10
 html_theme = "pydata_sphinx_theme"
 html_title = "ls-bayesian"
 html_static_path = ["_static"]
+html_favicon = "images/favicon.svg"
 html_css_files = ["custom.css"]
 html_theme_options = {
+    "logo": {
+        "text": "ls-bayesian",
+        "image_light": "images/logo-light.svg",
+        "image_dark": "images/logo-dark.svg",
+    },
     "github_url": "https://github.com/maximilian-kruse/ls-bayesian",
     "navigation_with_keys": False,
     "show_toc_level": 2,

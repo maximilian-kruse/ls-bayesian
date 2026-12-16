@@ -18,7 +18,7 @@ smallest appropriate change → tests → run checks → review diff.
   pytest and the notebook runner). Tools need `-e`:
   - `pixi run -e dev ruff check src tests` / `ruff format src tests`
   - `pixi run -e test pytest [path::test] [-n auto]`
-  - MPI: `pixi run -e test mpirun -n 2 python -m pytest tests/spde_prior/parallel -p no:cacheprovider`
+  - MPI: `pixi run -e test test-mpi`
 
 ## Architecture
 Subpackages in `src/ls_bayesian/` never import each other (only `common/`). Each

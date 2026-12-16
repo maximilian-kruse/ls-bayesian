@@ -66,7 +66,7 @@ pixi run -e docs docs-serve  # serve at http://127.0.0.1:8000 and rebuild on cha
 ```
 The tests of each subpackage live in `tests/<subpackage>`, split into `unit`, `integration` and, for MPI, `parallel`. The MPI tests are run with
 ```bash
-pixi run -e test mpirun -n 2 python -m pytest tests/spde_prior/parallel -p no:cacheprovider
+pixi run -e test test-mpi
 ```
 
 ## License
