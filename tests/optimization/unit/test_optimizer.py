@@ -29,24 +29,6 @@ def test_run_rejects_non_finite_initial_guess() -> None:
 
 
 # --------------------------------------------------------------------------------------------------
-def test_run_raises_when_hessian_required_but_not_implemented() -> None:
-    optimizer_under_test = helpers.FakeHessianOptimizer()
-
-    with pytest.raises(NotImplementedError):
-        optimizer_under_test.run(np.zeros(2), _ZERO_MODEL)
-
-
-# --------------------------------------------------------------------------------------------------
-def test_run_passes_hvp_function_through_when_given() -> None:
-    optimizer_under_test = helpers.FakeHessianOptimizer(num_iterations=1)
-    model = helpers.ConstantGradientModel(gradient_value=1.0)
-
-    result = optimizer_under_test.run(np.zeros(2), model)
-
-    assert result.success
-
-
-# --------------------------------------------------------------------------------------------------
 def test_run_records_loss_and_gradient_norm_history() -> None:
     matrix = np.eye(2)
     minimizer = np.zeros(2)
@@ -127,9 +109,46 @@ def test_log_header_and_iteration_write_expected_content(tmp_path: Path) -> None
     assert "1.000000e-02" in log_content
 
 
-# --------------------------------------------------------------------------------------------------
-def test_log_header_and_iteration_are_no_op_without_logger() -> None:
-    optimizer_under_test = helpers.FakeOptimizer()
+# ==================================================================================================
+def test_run_result_is_assembled_from_the_backend_outcome() -> None:
+    model = helpers.QuadraticModel(np.eye(2), np.zeros(2))
+    optimizer_under_test = helpers.FakeOptimizer(num_iterations=2, step_size=0.5)
 
-    optimizer_under_test._log_header()
-    optimizer_under_test._log_iteration(1, 0.1, 1.0, 1.0)
+    result = optimizer_under_test.run(np.array([1.0, 1.0]), model)
+
+    np.testing.assert_allclose(result.result, [0.25, 0.25])  # (1 - 0.5)^2
+    assert result.num_iterations == 2
+    assert result.success
+    assert result.status_message == "fake optimizer finished"
+    np.testing.assert_allclose(result.loss_history, [1.0, 0.25])  # loss before each step
+
+
+# --------------------------------------------------------------------------------------------------
+def test_run_does_not_modify_the_initial_guess() -> None:
+    initial_guess = np.array([1.0, 1.0])
+
+    helpers.FakeOptimizer().run(initial_guess, helpers.QuadraticModel(np.eye(2), np.zeros(2)))
+
+    np.testing.assert_array_equal(initial_guess, [1.0, 1.0])
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("success", "expected_message"),
+    [
+        (True, "Converged after 2 iterations: fake optimizer finished"),
+        (False, "Did not converge after 2 iterations: fake optimizer finished"),
+    ],
+)
+def test_run_logs_the_final_outcome(tmp_path: Path, success: bool, expected_message: str) -> None:
+    logfile_path = tmp_path / "outcome.log"
+    logger_settings = LoggerSettings(print_to_console=False, logfile_path=logfile_path)
+
+    with BaseLogger(logger_settings, prefix="optimizer") as logger:
+        helpers.FakeOptimizer(num_iterations=2, logger=logger, success=success).run(
+            np.array([1.0, 1.0]), _ZERO_MODEL
+        )
+
+    log_content = logfile_path.read_text()
+    assert expected_message in log_content
+    assert ("WARNING" in log_content) is (not success)

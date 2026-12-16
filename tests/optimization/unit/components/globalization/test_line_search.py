@@ -1,10 +1,16 @@
+from typing import override
+
 import numpy as np
 import pytest
 
+from ls_bayesian.optimization.components.globalization.generic import StepOutcome, StepProposal
 from ls_bayesian.optimization.components.globalization.line_search import (
     ArmijoBacktrackingLineSearch,
     ArmijoBacktrackingLineSearchSettings,
+    LineSearchGlobalization,
     LineSearchProblem,
+    LineSearchResult,
+    LineSearchStrategy,
     StrongWolfeLineSearch,
     StrongWolfeLineSearchSettings,
 )
@@ -417,3 +423,102 @@ def test_armijo_does_not_evaluate_the_gradient() -> None:
 
     assert result.success
     assert result.gradient is None
+
+
+# ==================================================================================================
+# LineSearchGlobalization
+# ==================================================================================================
+DIMENSION = 4
+
+
+class _FixedStepSize(LineSearchStrategy):
+    """Accepts a fixed step size and reports `gradient` as the gradient it evaluated."""
+
+    def __init__(self, step_size: float, gradient: np.ndarray | None) -> None:
+        self._step_size = step_size
+        self._gradient = gradient
+
+    @override
+    def find_step_size(self, problem: LineSearchProblem) -> LineSearchResult:
+        point = problem.current_point + self._step_size * problem.search_direction
+        return LineSearchResult(
+            self._step_size, problem.loss_function(point), success=True, gradient=self._gradient
+        )
+
+
+def _proposal(model: helpers.GradientRecordingModel) -> StepProposal:
+    point = np.zeros(DIMENSION)
+    return StepProposal(
+        model=model,
+        current_point=point,
+        current_loss=model.evaluate_cost(point),
+        current_gradient=model.evaluate_gradient(point),
+        search_direction=-model.evaluate_gradient(point),
+        predicted_reduction=np.nan,
+        reached_boundary=False,
+    )
+
+
+def _model() -> helpers.GradientRecordingModel:
+    return helpers.GradientRecordingModel(
+        helpers.random_spd_matrix(np.random.default_rng(0), DIMENSION),
+        np.random.default_rng(1).random(DIMENSION),
+    )
+
+
+# ==================================================================================================
+def test_failed_line_search_is_reported_as_failure() -> None:
+    globalization = LineSearchGlobalization(
+        helpers.FailingAfterLineSearch(
+            ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings()),
+            num_successful_calls=0,
+        )
+    )
+
+    result = globalization.take_step(_proposal(_model()))
+
+    assert result.outcome is StepOutcome.FAILED
+    assert result.next_point is None
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("line_search_gradient", [None, np.full(DIMENSION, 7.0)])
+def test_accepted_step_is_the_scaled_direction_from_the_current_point(
+    line_search_gradient: np.ndarray | None,
+) -> None:
+    model = _model()
+    proposal = _proposal(model)
+    globalization = LineSearchGlobalization(_FixedStepSize(0.25, line_search_gradient))
+
+    result = globalization.take_step(proposal)
+
+    assert result.outcome is StepOutcome.ACCEPTED
+    expected_point = proposal.current_point + 0.25 * proposal.search_direction
+    np.testing.assert_allclose(result.next_point, expected_point)
+    assert result.next_loss == model.evaluate_cost(expected_point)
+
+
+# --------------------------------------------------------------------------------------------------
+def test_gradient_reported_by_the_line_search_is_used_without_another_evaluation() -> None:
+    model = _model()
+    proposal = _proposal(model)
+    num_evaluations_before = len(model.gradient_points)
+    reported_gradient = np.full(DIMENSION, 7.0)
+
+    result = LineSearchGlobalization(_FixedStepSize(0.25, reported_gradient)).take_step(proposal)
+
+    np.testing.assert_array_equal(result.next_gradient, reported_gradient)
+    assert len(model.gradient_points) == num_evaluations_before
+
+
+# --------------------------------------------------------------------------------------------------
+def test_gradient_is_evaluated_once_at_the_new_point_if_the_line_search_gave_none() -> None:
+    model = _model()
+    proposal = _proposal(model)
+    num_evaluations_before = len(model.gradient_points)
+
+    result = LineSearchGlobalization(_FixedStepSize(0.25, None)).take_step(proposal)
+
+    assert len(model.gradient_points) == num_evaluations_before + 1
+    np.testing.assert_array_equal(model.gradient_points[-1], result.next_point)
+    np.testing.assert_allclose(result.next_gradient, model.evaluate_gradient(result.next_point))

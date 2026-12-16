@@ -8,11 +8,33 @@ from typing import override
 
 import numpy as np
 
-from ls_bayesian.optimization.algorithms.scipy_lbfgs_b import ScipyLBFGSBSettings
+from ls_bayesian.optimization.algorithms.custom_lbfgs import (
+    CustomLBFGSOptimizer,
+    CustomLBFGSSettings,
+)
+from ls_bayesian.optimization.algorithms.newton_cg import NewtonCGOptimizer, NewtonCGSettings
+from ls_bayesian.optimization.components.cautious_update import (
+    CautiousUpdateSettings,
+    CautiousUpdateStrategy,
+    CorrectionPairAcceptanceStrategy,
+)
+from ls_bayesian.optimization.components.globalization.generic import (
+    GlobalizationStrategy,
+    StepSizeGlobalizationStrategy,
+)
 from ls_bayesian.optimization.components.globalization.line_search import (
+    ArmijoBacktrackingLineSearch,
+    ArmijoBacktrackingLineSearchSettings,
+    LineSearchGlobalization,
     LineSearchProblem,
     LineSearchResult,
     LineSearchStrategy,
+    StrongWolfeLineSearch,
+    StrongWolfeLineSearchSettings,
+)
+from ls_bayesian.optimization.components.seed_scaling import (
+    BarzilaiBorweinSeedScaling,
+    BarzilaiBorweinSeedScalingSettings,
 )
 from ls_bayesian.optimization.model import OptimizationModel
 from ls_bayesian.optimization.optimizer import (
@@ -30,8 +52,40 @@ def random_spd_matrix(rng: np.random.Generator, dim: int) -> np.ndarray:
 
 
 # ==================================================================================================
-def default_scipy_lbfgs_b_settings() -> ScipyLBFGSBSettings:
-    return ScipyLBFGSBSettings()
+def armijo_globalization() -> LineSearchGlobalization:
+    return LineSearchGlobalization(
+        ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+    )
+
+
+# --------------------------------------------------------------------------------------------------
+def strong_wolfe_globalization() -> LineSearchGlobalization:
+    return LineSearchGlobalization(StrongWolfeLineSearch(StrongWolfeLineSearchSettings()))
+
+
+# --------------------------------------------------------------------------------------------------
+def custom_lbfgs_optimizer(
+    globalization: StepSizeGlobalizationStrategy,
+    settings: CustomLBFGSSettings | None = None,
+    acceptance_strategy: CorrectionPairAcceptanceStrategy | None = None,
+) -> CustomLBFGSOptimizer:
+    """L-BFGS with cautious updating and Barzilai-Borwein seed scaling, unless overridden."""
+    return CustomLBFGSOptimizer(
+        settings or CustomLBFGSSettings(),
+        globalization,
+        acceptance_strategy or CautiousUpdateStrategy(CautiousUpdateSettings()),
+        BarzilaiBorweinSeedScaling(BarzilaiBorweinSeedScalingSettings()),
+    )
+
+
+# --------------------------------------------------------------------------------------------------
+def newton_cg_optimizer(
+    globalization: GlobalizationStrategy, settings: NewtonCGSettings | None = None
+) -> NewtonCGOptimizer:
+    """Newton-CG with a tight gradient tolerance, unless `settings` are given."""
+    return NewtonCGOptimizer(
+        settings or NewtonCGSettings(gradient_norm_tolerance=1e-8), globalization
+    )
 
 
 # ==================================================================================================
@@ -53,34 +107,6 @@ class ZeroModel(OptimizationModel):
         self, parameter_vector: np.ndarray, direction_vector: np.ndarray
     ) -> np.ndarray:
         raise NotImplementedError
-
-    @override
-    def evaluate_inner_product(self, first_vector: np.ndarray, second_vector: np.ndarray) -> float:
-        return float(np.dot(first_vector, second_vector))
-
-
-# ==================================================================================================
-class ConstantGradientModel(OptimizationModel):
-    """Model with zero loss, a constant gradient and an identity Hessian-vector product, for
-    exercising `BaseOptimizer.run()`'s Hessian-vector-product wiring in isolation from any real
-    objective."""
-
-    def __init__(self, gradient_value: float) -> None:
-        self.gradient_value = gradient_value
-
-    @override
-    def evaluate_cost(self, parameter_vector: np.ndarray) -> float:
-        return 0.0
-
-    @override
-    def evaluate_gradient(self, parameter_vector: np.ndarray) -> np.ndarray:
-        return np.full_like(parameter_vector, self.gradient_value)
-
-    @override
-    def evaluate_hessian_vector_product(
-        self, parameter_vector: np.ndarray, direction_vector: np.ndarray
-    ) -> np.ndarray:
-        return direction_vector
 
     @override
     def evaluate_inner_product(self, first_vector: np.ndarray, second_vector: np.ndarray) -> float:
@@ -181,6 +207,59 @@ class QuadraticModel(OptimizationModel):
     @override
     def evaluate_inner_product(self, first_vector: np.ndarray, second_vector: np.ndarray) -> float:
         return float(first_vector @ self.inner_product_matrix @ second_vector)
+
+    def distance_bound(self, gradient_norm_tolerance: float) -> float:
+        r"""Bound on $\|m - m^*\|_2$ at any point whose gradient has norm
+        $\le$ `gradient_norm_tolerance` in the model's inner product $W$.
+
+        With $e = m - m^*$ and the representer $W^{-1}Ae$, the squared gradient norm is
+        $e^T A W^{-1} A e \ge \lambda_{\min}(A W^{-1} A)\|e\|_2^2$.
+        """
+        weighted_square = self.matrix @ np.linalg.solve(self.inner_product_matrix, self.matrix)
+        smallest_eigenvalue = np.linalg.eigvalsh(0.5 * (weighted_square + weighted_square.T))[0]
+        return float(gradient_norm_tolerance / np.sqrt(smallest_eigenvalue))
+
+
+# ==================================================================================================
+def random_quadratic_model(
+    seed: int, dim: int, *, hessian_inner_product: bool = False
+) -> QuadraticModel:
+    """Quadratic bowl with a random SPD Hessian and a random minimizer, both drawn from
+    `np.random.default_rng(seed)`. With `hessian_inner_product`, the inner product is the Hessian
+    itself (a Cameron-Martin-like geometry)."""
+    rng = np.random.default_rng(seed)
+    matrix = random_spd_matrix(rng, dim)
+    minimizer = rng.random(dim)
+    return QuadraticModel(
+        matrix, minimizer, inner_product_matrix=matrix if hessian_inner_product else None
+    )
+
+
+# ==================================================================================================
+class DeceptiveLossModel(QuadraticModel):
+    """Quadratic model whose gradient and Hessian promise a decrease along the Newton direction
+    that the loss $-\\|m\\|^2$ never delivers, so every globalization has to fail."""
+
+    @override
+    def evaluate_cost(self, parameter_vector: np.ndarray) -> float:
+        return float(-np.sum(parameter_vector**2))
+
+
+# ==================================================================================================
+# Smallest eigenvalue of the Hessian of the 4-dimensional Rosenbrock function at its minimizer
+# (1, 1, 1, 1), rounded down (0.4929...).
+ROSENBROCK_MINIMUM_CURVATURE = 0.49
+
+
+def rosenbrock_distance_bound(gradient_norm_tolerance: float) -> float:
+    r"""Bound on the distance to the minimizer (1, 1, 1, 1) of the 4-dimensional Rosenbrock
+    function at a point with Euclidean gradient norm `gradient_norm_tolerance`.
+
+    From the local quadratic model at the minimizer, $\|e\| \le \|g\| / \lambda_{\min}$. The
+    achieved errors of the optimizers are at least 30 times smaller, so the higher-order terms
+    are covered.
+    """
+    return gradient_norm_tolerance / ROSENBROCK_MINIMUM_CURVATURE
 
 
 # ==================================================================================================
@@ -295,9 +374,12 @@ class FakeOptimizer(BaseOptimizer):
     any real backend: performs a fixed number of gradient-descent-like steps, calling `callback`
     once per step."""
 
-    def __init__(self, num_iterations: int = 2, step_size: float = 0.1, logger=None) -> None:
+    def __init__(
+        self, num_iterations: int = 2, step_size: float = 0.1, logger=None, success: bool = True
+    ) -> None:
         super().__init__(logger=logger)
         self.num_iterations = num_iterations
+        self.success = success
         self.step_size = step_size
 
     @override
@@ -314,24 +396,7 @@ class FakeOptimizer(BaseOptimizer):
             gradient_norm = model.evaluate_norm(gradient)
             point = point - self.step_size * gradient
             callback(loss, gradient_norm)
-        return RunOutcome(point, self.num_iterations, True, "fake optimizer finished")
-
-
-# ==================================================================================================
-class FakeHessianOptimizer(FakeOptimizer):
-    """Like `FakeOptimizer`, but actually calls
-    `evaluate_hessian_vector_product` once, so a model that does not support it raises
-    `NotImplementedError` from within a real optimizer run."""
-
-    @override
-    def _run_impl(
-        self,
-        initial_guess: np.ndarray,
-        model: OptimizationModel,
-        callback: IterationCallback,
-    ) -> RunOutcome:
-        model.evaluate_hessian_vector_product(initial_guess, initial_guess)
-        return super()._run_impl(initial_guess, model, callback)
+        return RunOutcome(point, self.num_iterations, self.success, "fake optimizer finished")
 
 
 # ==================================================================================================
