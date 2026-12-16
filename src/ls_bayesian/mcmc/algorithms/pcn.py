@@ -47,8 +47,7 @@ class PCNAlgorithm(MCMCAlgorithm[_PCNStateCache]):
 
     up to an additive constant that cancels in the acceptance probability -- exactly the difference
     between `proposal`'s and `model.reference`'s own potentials
-    ([`GaussianMeasure.evaluate_negative_log_density`]
-    [ls_bayesian.mcmc.measures.GaussianMeasure.evaluate_negative_log_density]),
+    (:py:obj:`~ls_bayesian.mcmc.measures.GaussianMeasure.evaluate_negative_log_density`),
     so this class computes it directly from the two measures rather than requiring a separate
     correction object. The potential of $\mu$
     *relative to $\nu$* -- what the acceptance probability of a proposal drawn from $\nu$ actually

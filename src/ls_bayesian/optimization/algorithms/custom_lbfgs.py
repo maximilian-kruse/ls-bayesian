@@ -149,18 +149,18 @@ class CustomLBFGSOptimizer(BaseOptimizer):
     `LineSearchGlobalization` around an `ArmijoBacktrackingLineSearch` or `StrongWolfeLineSearch`),
     and cautious correction-pair updating, generalized from a
     Cameron-Martin space to whatever inner product
-    the [`OptimizationModel`][ls_bayesian.optimization.model.OptimizationModel] passed to `run`
+    the :py:obj:`~ls_bayesian.optimization.model.OptimizationModel` passed to `run`
     implements via `evaluate_inner_product`/`evaluate_norm`. `optimization` never depends on where
     that inner product comes from (e.g. a Cameron-Martin inner product induced by a Bayesian
     prior's covariance, built in another subpackage).
 
-    As described in [`OptimizationModel`][ls_bayesian.optimization.model.OptimizationModel], the
+    As described in :py:obj:`~ls_bayesian.optimization.model.OptimizationModel`, the
     gradient must be the Riesz representer under the model's inner product, e.g. the
     Cameron-Martin representer, not an L2 discretized gradient. Converting between representers is
     the model's responsibility.
 
     The injected
-    [`StepSizeGlobalizationStrategy`][ls_bayesian.optimization.components.globalization.generic.StepSizeGlobalizationStrategy]
+    :py:obj:`~ls_bayesian.optimization.components.globalization.generic.StepSizeGlobalizationStrategy`
     caps its number of trial steps and reports `FAILED` if none succeeds, since an unbounded loop
     could hang if `search_direction` is not a genuine descent direction due to numerical error. On
     such a failure the run terminates gracefully: it returns the last accepted iterate with

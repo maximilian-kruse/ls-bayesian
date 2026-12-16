@@ -200,7 +200,8 @@ class PETScComponentComposition(PETScComponent):
 class InterfaceComponent:
     """Wrapper for PETSc component for numpy-based interface.
 
-    The prior [`PETScComponents`][ls_bayesian.spde_prior.components.PETScComponent] handle matrix
+    The prior
+    :py:obj:`PETScComponents <ls_bayesian.spde_prior.components.PETScComponent>` handle matrix
     representations and vectors in standard PETSc format. To allow for a more Pythonic interface,
     this class wraps a given PETSc component and provides methods to apply numpy arrays to the
     component, returning numpy arrays. These arrays are also copied to avoid modification of the

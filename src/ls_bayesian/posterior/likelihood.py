@@ -116,8 +116,8 @@ class VertexObservationSettings:
     r"""Settings for point observations at mesh vertices.
 
     Collects the inputs required to assemble a
-    [`GaussianLogLikelihood`][ls_bayesian.posterior.likelihood.GaussianLogLikelihood] via
-    [`from_vertex_observations`][ls_bayesian.posterior.likelihood.GaussianLogLikelihood.from_vertex_observations].
+    :py:obj:`~ls_bayesian.posterior.likelihood.GaussianLogLikelihood` via
+    :py:obj:`~ls_bayesian.posterior.likelihood.GaussianLogLikelihood.from_vertex_observations`.
     The field constraints are validated by the assembly functions and the constructor.
 
     Attributes:
@@ -154,7 +154,7 @@ class GaussianLogLikelihood(interfaces.Likelihood):
     As $\Phi$ is quadratic in $u$, its Hessian $\mathcal{B}^T \Gamma^{-1} \mathcal{B}$ does not
     depend on the solution. For point observations at mesh vertices with independent noise, the
     likelihood is created with the factory
-    [`from_vertex_observations`][ls_bayesian.posterior.likelihood.GaussianLogLikelihood.from_vertex_observations].
+    :py:obj:`~ls_bayesian.posterior.likelihood.GaussianLogLikelihood.from_vertex_observations`.
 
     Methods:
         from_vertex_observations: Create the likelihood for independent point observations at
@@ -215,9 +215,9 @@ class GaussianLogLikelihood(interfaces.Likelihood):
         r"""Create the likelihood for independent point observations at mesh vertices.
 
         Assembles the observation operator with
-        [`assemble_vertex_observation_matrix`][ls_bayesian.posterior.likelihood.assemble_vertex_observation_matrix]
+        :py:obj:`~ls_bayesian.posterior.likelihood.assemble_vertex_observation_matrix`
         and the diagonal noise precision with
-        [`assemble_diagonal_precision_matrix`][ls_bayesian.posterior.likelihood.assemble_diagonal_precision_matrix].
+        :py:obj:`~ls_bayesian.posterior.likelihood.assemble_diagonal_precision_matrix`.
 
         Args:
             settings (VertexObservationSettings): Settings for the point observations.

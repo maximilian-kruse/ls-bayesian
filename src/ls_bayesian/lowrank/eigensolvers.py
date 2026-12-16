@@ -10,7 +10,7 @@ $$
 
 They determine the low-rank Laplace approximation of the posterior (Bui-Thanh, Ghattas, Martin,
 Stadler, 2013; Villa, Petra, Ghattas, 2021), see
-[`LowRankGaussian`][ls_bayesian.lowrank.gaussian.LowRankGaussian]. All solvers work matrix-free and
+:py:obj:`~ls_bayesian.lowrank.gaussian.LowRankGaussian`. All solvers work matrix-free and
 require $H$, $Q$ and $Q^{-1}$ as callables.
 
 Classes:
@@ -76,7 +76,7 @@ class GeneralizedEigenpairs:
         rank lower than the number of requested eigenpairs, lead to eigenvalues that are zero up
         to rounding errors, possibly with negative sign. They carry no information on the data
         and have to be removed before the pairs are used in a
-        [`LowRankGaussian`][ls_bayesian.lowrank.gaussian.LowRankGaussian].
+        :py:obj:`~ls_bayesian.lowrank.gaussian.LowRankGaussian`.
 
         Args:
             minimum_eigenvalue (float): Threshold. Defaults to `0.0`.
@@ -250,13 +250,13 @@ class RandomizedDoublePassSolver(GeneralizedEigensolver):
     3. Project, $T = Z^THZ$, and diagonalize $T = U\Lambda U^T$ (second pass). The eigenpairs are
        $(\lambda_i, ZU_i)$.
 
-    Unlike [`LanczosSolver`][ls_bayesian.lowrank.eigensolvers.LanczosSolver], the products are
+    Unlike :py:obj:`~ls_bayesian.lowrank.eigensolvers.LanczosSolver`, the products are
     independent and can be evaluated in batches by the caller, at a fixed cost of $2(k+p)$ products
     with $H$. The result is accurate for the eigenvalues that are well separated from the
     discarded tail of the spectrum, so oversampling should be chosen accordingly.
 
     Deviations: (i) the $Q$-orthonormalization is a strategy, see
-    [`PrecisionOrthonormalizer`][ls_bayesian.lowrank.orthonormalization.PrecisionOrthonormalizer].
+    :py:obj:`~ls_bayesian.lowrank.orthonormalization.PrecisionOrthonormalizer`.
     The default uses the Gram matrix, hIPPYlib's modified Gram-Schmidt is available. Both drop
     numerically dependent columns of the sketch, where hIPPYlib zeroes them, so the basis can have
     fewer than `num_eigenvalues + oversampling` columns, e.g. if that exceeds the rank of $H$, and
@@ -264,7 +264,7 @@ class RandomizedDoublePassSolver(GeneralizedEigensolver):
     iterations on the sketch; this solver always uses a single pass.
 
     The sketch is $Q$-orthonormalized by a
-    [`PrecisionOrthonormalizer`][ls_bayesian.lowrank.orthonormalization.PrecisionOrthonormalizer].
+    :py:obj:`~ls_bayesian.lowrank.orthonormalization.PrecisionOrthonormalizer`.
     """
 
     # ----------------------------------------------------------------------------------------------
@@ -340,7 +340,7 @@ class RandomizedSinglePassSolver(GeneralizedEigensolver):
     4. Diagonalize $T = U\Lambda U^T$. The eigenpairs are $(\lambda_i, ZU_i)$.
 
     This needs only $k+p$ products with $H$, half of the
-    [`RandomizedDoublePassSolver`][ls_bayesian.lowrank.eigensolvers.RandomizedDoublePassSolver].
+    :py:obj:`~ls_bayesian.lowrank.eigensolvers.RandomizedDoublePassSolver`.
     The price is accuracy: the additional error in $T$ is bounded by
     $2\varepsilon\sqrt{\kappa(Q)}\,\sigma_{\max}^2(\Omega)/\sigma_{\min}^2(F)$ (Theorem 2 of Saibaba
     et al., 2016), with $\sigma_{\max}(\Omega) \sim \sqrt{n}$, so it deteriorates with the
@@ -352,11 +352,11 @@ class RandomizedSinglePassSolver(GeneralizedEigensolver):
     Deviation: the paper inverts $F$, which is square. Here $F^+$ is the pseudo-inverse, computed
     by a least-squares solve, as the $Q$-orthonormalization drops numerically null directions of a
     rank-deficient sketch (see
-    [`RandomizedDoublePassSolver`][ls_bayesian.lowrank.eigensolvers.RandomizedDoublePassSolver]),
+    :py:obj:`~ls_bayesian.lowrank.eigensolvers.RandomizedDoublePassSolver`),
     which makes $F$ rectangular. Both solves reduce to the paper's formula otherwise.
 
     The sketch is $Q$-orthonormalized by a
-    [`PrecisionOrthonormalizer`][ls_bayesian.lowrank.orthonormalization.PrecisionOrthonormalizer].
+    :py:obj:`~ls_bayesian.lowrank.orthonormalization.PrecisionOrthonormalizer`.
     """
 
     # ----------------------------------------------------------------------------------------------

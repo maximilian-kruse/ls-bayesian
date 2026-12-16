@@ -77,8 +77,9 @@ fixtures only in `conftest.py`.
 ## Docs
 - Docstring everything, explaining concepts: purpose, mathematical meaning of key
   parameters, shapes/dtypes, assumptions, numerics. LaTeX (`$...$`, raw `r"""`).
-- mkdocstrings links with full path, e.g.
-  `` [`SPDEPrior`][ls_bayesian.spde_prior.spde_prior.SPDEPrior] ``.
+- Sphinx cross-references with full path: ``:py:obj:`~ls_bayesian.spde_prior.spde_prior.SPDEPrior` ``
+  in docstrings, ``{py:obj}`~ls_bayesian.spde_prior.spde_prior.SPDEPrior` `` in notebooks.
+- Docs: `pixi run -e docs docs` (Sphinx, `-W`); notebooks are executed on build.
 
 ## Testing
 - Don't write tests until asked; every behavioral change needs tests; run relevant ones.

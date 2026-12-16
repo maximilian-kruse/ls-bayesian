@@ -1,0 +1,45 @@
+/* Color scheme */
+html[data-theme="light"] {
+  --pst-color-primary: #62748e;
+  --pst-color-secondary: #62748e;
+  --pst-color-link: #4a5a72;
+}
+html[data-theme="dark"] {
+  --pst-color-primary: #8fa1ba;
+  --pst-color-secondary: #8fa1ba;
+  --pst-color-link: #9db0c9;
+}
+
+/* Landing page cards */
+html[data-theme="light"] {
+  --lsbayesian-card-accent: #8b94a1;
+  --lsbayesian-card-text: #4b5563;
+}
+
+html[data-theme="dark"] {
+  --lsbayesian-card-accent: #7a828d;
+  --lsbayesian-card-text: #c4c9d0;
+}
+
+.sd-card.lsbayesian-card {
+  border: 1px solid var(--pst-color-border);
+  border-top: 4px solid var(--lsbayesian-card-accent);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sd-card.lsbayesian-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.15);
+}
+
+.lsbayesian-card .sd-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--lsbayesian-card-text);
+  font-size: 1.1rem;
+}
+
+.lsbayesian-card .card-icon {
+  color: var(--lsbayesian-card-text);
+}

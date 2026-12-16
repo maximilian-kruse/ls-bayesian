@@ -77,7 +77,7 @@ class HMCAlgorithm(MCMCAlgorithm[_HMCStateCache]):
     With $P = \overline K^{-1} - C^{-1}$ and $z = P(u - \bar m) - \nabla\Phi(u)$, the drift is $g =
     \overline K z$ and $C^{-1}g = z - Pg$, so that only the action of $P$ is applied and neither
     $\overline K^{-1}$ nor $C^{-1}$ alone (see
-    [`Preconditioning`][ls_bayesian.mcmc.preconditioning.Preconditioning]). For
+    :py:obj:`~ls_bayesian.mcmc.preconditioning.Preconditioning`). For
     $\overline K = C$, $P = 0$ and no operator is applied for it.
 
     The step angle can be jittered: for each proposal $\varepsilon$ is drawn uniformly from
@@ -90,7 +90,7 @@ class HMCAlgorithm(MCMCAlgorithm[_HMCStateCache]):
     holds $u$. A trajectory takes `num_steps` evaluations of the gradient (the
     current state is cached from the previous step). Inner products are the ordinary Euclidean
     dot product of the coefficient
-    vectors, as in [`MALAAlgorithm`][ls_bayesian.mcmc.algorithms.mala.MALAAlgorithm].
+    vectors, as in :py:obj:`~ls_bayesian.mcmc.algorithms.mala.MALAAlgorithm`.
 
     Methods:
         compute_step: Compute one step of MCMC.

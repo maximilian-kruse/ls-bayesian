@@ -39,7 +39,7 @@ class LowRankGaussian:
     expressed in; all vector arguments have shape `(parameter_size,)`, where `parameter_size` is
     the number of rows of the eigenvectors. The class is independent of the origin of the
     reference and the eigenpairs, see
-    [`GeneralizedEigensolver`][ls_bayesian.lowrank.eigensolvers.GeneralizedEigensolver]. The
+    :py:obj:`~ls_bayesian.lowrank.eigensolvers.GeneralizedEigensolver`. The
     accuracy of the covariance is limited by the number of eigenpairs, and by how well the
     reference's covariance and precision actions invert each other.
 
@@ -275,7 +275,7 @@ class LowRankGaussian:
         r"""Compute $\log\det\Gamma - \log\det\Gamma_0 = -\sum_i\log(1+\lambda_i)$.
 
         The determinant of the reference itself is not accessible through
-        [`ReferenceCovariance`][ls_bayesian.lowrank.interfaces.ReferenceCovariance], hence only
+        :py:obj:`~ls_bayesian.lowrank.interfaces.ReferenceCovariance`, hence only
         the ratio is provided. It is the quantity needed for e.g. the Kullback-Leibler divergence
         to the reference, or the Occam factor of the Laplace evidence.
 

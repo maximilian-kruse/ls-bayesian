@@ -3,8 +3,8 @@ r"""Generic globalization interface: how a proposed step of a descent method is 
 A search direction $\mathbf{p}_k$ (a truncated Newton step, a quasi-Newton step, ...) is only
 trustworthy locally, so it is accepted, shortened or rejected based on the actual loss. An optimizer
 is injected with a `GlobalizationStrategy` that judges a whole proposed step, e.g. by a line search
-([`line_search`][ls_bayesian.optimization.components.globalization.line_search]) or by a trust
-region ([`trust_region`][ls_bayesian.optimization.components.globalization.trust_region]). The loss
+(:py:obj:`~ls_bayesian.optimization.components.globalization.line_search`) or by a trust
+region (:py:obj:`~ls_bayesian.optimization.components.globalization.trust_region`). The loss
 itself decides which steps are taken, so the model behind the direction may be approximate (e.g. a
 Gauss-Newton Hessian).
 

@@ -125,7 +125,7 @@ class ZarrStorage(MCMCStorage):
     before the next flush).
 
     The chunks also split the component axis, with `component_chunk_size` components each. The
-    diagnostics in [`ls_bayesian.mcmc.diagnostics`][ls_bayesian.mcmc.diagnostics] read the full
+    diagnostics in :py:obj:`ls_bayesian.mcmc.diagnostics` read the full
     series of a block of components, which with this layout reads only the chunks of that block
     instead of every chunk of the store.
 
@@ -222,7 +222,7 @@ class ZarrStorage(MCMCStorage):
         creating a storage object, which would open the store for appending.
 
         The array is read lazily, slice by slice, so a chain larger than memory can be processed
-        block by block; see [`ls_bayesian.mcmc.diagnostics`][ls_bayesian.mcmc.diagnostics].
+        block by block; see :py:obj:`ls_bayesian.mcmc.diagnostics`.
 
         Args:
             save_directory (Path): Directory of the Zarr store, i.e. the `save_directory` the

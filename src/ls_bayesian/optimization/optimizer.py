@@ -63,7 +63,7 @@ class RunOutcome:
     """What `BaseOptimizer._run_impl` returns: the final iterate and how the run ended.
 
     `BaseOptimizer.run` adds the recorded histories to form the
-    [`OptimizationResult`][ls_bayesian.optimization.optimizer.OptimizationResult].
+    :py:obj:`~ls_bayesian.optimization.optimizer.OptimizationResult`.
 
     Attributes:
         final_point (np.ndarray[tuple[int], np.dtype[np.float64]]): Minimizer found, or the last
@@ -86,7 +86,7 @@ class OptimizationHistory:
     Values are appended in the order they are recorded. The class does not compute anything and
     does not know when it is called from; callers (the optimization driver, via the
     per-iteration `IterationCallback`) decide what to record and when. This mirrors
-    [`EvaluationCache`][ls_bayesian.posterior.cache.EvaluationCache]'s design: recording is an
+    :py:obj:`~ls_bayesian.posterior.cache.EvaluationCache`'s design: recording is an
     explicit, single-purpose side effect isolated in its own component, rather than a hidden
     mutation of the driver's own state.
 
@@ -142,13 +142,13 @@ class OptimizationHistory:
 class BaseOptimizer(ABC):
     """ABC template-method driver for gradient-based optimization backends.
 
-    Subclasses implement [`_run_impl`][ls_bayesian.optimization.optimizer.BaseOptimizer._run_impl],
+    Subclasses implement :py:obj:`~ls_bayesian.optimization.optimizer.BaseOptimizer._run_impl`,
     the actual minimization, returning a
-    [`RunOutcome`][ls_bayesian.optimization.optimizer.RunOutcome]. This base class owns everything
+    :py:obj:`~ls_bayesian.optimization.optimizer.RunOutcome`. This base class owns everything
     that is common across backends: input validation, recording of the loss and gradient-norm
     histories into the
-    [`OptimizationResult`][ls_bayesian.optimization.optimizer.OptimizationResult], and the optional
-    reporting to a [`BaseLogger`][ls_bayesian.common.logging.BaseLogger] (one row per iteration,
+    :py:obj:`~ls_bayesian.optimization.optimizer.OptimizationResult`, and the optional
+    reporting to a :py:obj:`~ls_bayesian.common.logging.BaseLogger` (one row per iteration,
     the final outcome as `info` on convergence and `warning` otherwise). `_run_impl` must call the
     `IterationCallback` it is given exactly once per accepted iteration, with the loss and
     gradient norm at the new iterate (values it already computed, not obtained by evaluating the
@@ -167,7 +167,7 @@ class BaseOptimizer(ABC):
                 reports. Nothing is logged if `None`. The caller owns the logger's lifetime
                 (construction, closing); the optimizer never constructs its own logger, so the
                 same logger can be shared with other components, e.g. a
-                [`LogPosterior`][ls_bayesian.posterior.posterior.LogPosterior]. Defaults to `None`.
+                :py:obj:`~ls_bayesian.posterior.posterior.LogPosterior`. Defaults to `None`.
         """
         self._logger = logger
 

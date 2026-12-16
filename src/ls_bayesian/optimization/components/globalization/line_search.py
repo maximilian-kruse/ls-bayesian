@@ -2,7 +2,7 @@ r"""Step-size selection by line search, and globalization of a step by it.
 
 The line searches select a step size along a direction by a condition on the one-dimensional loss
 $\phi(\tau)$. `LineSearchGlobalization` adapts any of them to the
-[`GlobalizationStrategy`][ls_bayesian.optimization.components.globalization.generic.GlobalizationStrategy]
+:py:obj:`~ls_bayesian.optimization.components.globalization.generic.GlobalizationStrategy`
 interface.
 
 Classes:

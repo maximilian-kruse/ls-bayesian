@@ -156,7 +156,7 @@ class ModifiedGramSchmidtOrthonormalizer(PrecisionOrthonormalizer):
 
     The product $Qy$ is applied once per column, and is then updated alongside $y$ with the
     stored products $Qz_i$, so no further applications of $Q$ are needed. Unlike the
-    [`GramMatrixOrthonormalizer`][ls_bayesian.lowrank.orthonormalization.GramMatrixOrthonormalizer],
+    :py:obj:`~ls_bayesian.lowrank.orthonormalization.GramMatrixOrthonormalizer`,
     the applications of $Q$ are sequential, but the squared condition number does not enter, so
     the basis is accurate also for strongly dependent columns.
     """

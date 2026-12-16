@@ -12,7 +12,7 @@ where $F$ maps parameters to (PDE) solutions $u = F(m)$, $\Phi$ is the negative 
 of the solution given observed data, and $R$ is the negative log-prior of a Gaussian prior
 measure. Each of the three terms is represented by its own interface, so that concrete
 implementations can be exchanged independently and composed in
-[`LogPosterior`][ls_bayesian.posterior.posterior.LogPosterior].
+:py:obj:`~ls_bayesian.posterior.posterior.LogPosterior`.
 
 Implementations inherit from these abstract base classes. Implementations from other
 subpackages are not coupled to this module directly. Instead, they are connected through thin

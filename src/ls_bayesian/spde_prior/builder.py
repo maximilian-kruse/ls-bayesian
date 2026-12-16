@@ -5,7 +5,7 @@ Classes:
     SPDEComponentStrategy: ABC interface for the composition of components into precision,
         covariance and sampling-factor operators.
     SPDEPriorBuilder: Builder for an SPDE-based prior, parameterized by a
-        [`SPDEComponentStrategy`][ls_bayesian.spde_prior.builder.SPDEComponentStrategy].
+        :py:obj:`~ls_bayesian.spde_prior.builder.SPDEComponentStrategy`.
 """
 
 from abc import ABC, abstractmethod
@@ -29,7 +29,7 @@ class SPDEPriorSettings:
     r"""Settings for the SPDE prior builder.
 
     This dataclass collects all configuration options required to set up an SPDE-based prior using
-    the [`SPDEPriorBuilder`][ls_bayesian.spde_prior.builder.SPDEPriorBuilder] class. The builder
+    the :py:obj:`~ls_bayesian.spde_prior.builder.SPDEPriorBuilder` class. The builder
     distributes these settings to the respective components that are assembled within the builder.
     The field constraints are validated on initialization.
 
@@ -100,7 +100,7 @@ class SPDEComponentStrategy(ABC):
     operator, and the sampling factor. Which composition realizes these operators depends on the
     order of the underlying SPDE (e.g. bilaplacian vs. a first-order formulation); this interface
     isolates that choice so that
-    [`SPDEPriorBuilder`][ls_bayesian.spde_prior.builder.SPDEPriorBuilder] itself stays agnostic to
+    :py:obj:`~ls_bayesian.spde_prior.builder.SPDEPriorBuilder` itself stays agnostic to
     it. All other steps of the build pipeline (FEM assembly, interface wrapping) are independent of
     this choice and remain fixed in the builder.
 
@@ -132,7 +132,7 @@ class SPDEComponentStrategy(ABC):
             amg_solver_settings (components.InverseMatrixSolverSettings): Solver settings for the
                 AMG-preconditioned inverse of the SPDE matrix.
             logger (BaseLogger | None, optional): Logger passed on to the
-                [`InverseMatrixSolver`][ls_bayesian.spde_prior.components.InverseMatrixSolver]
+                :py:obj:`~ls_bayesian.spde_prior.components.InverseMatrixSolver`
                 components for convergence diagnostics. Nothing is logged if `None`. Defaults to
                 `None`.
 
@@ -147,7 +147,7 @@ class SPDEPriorBuilder:
     r"""Builder for an SPDE-based prior.
 
     Builder class for a prior given as the solution of an elliptic SPDE, assembled from FEM
-    matrices via a [`SPDEComponentStrategy`][ls_bayesian.spde_prior.builder.SPDEComponentStrategy].
+    matrices via a :py:obj:`~ls_bayesian.spde_prior.builder.SPDEComponentStrategy`.
     The strategy determines the composition of the mass matrix $M$ and SPDE matrix $A$ (and their
     inverses) into the prior's precision operator, covariance operator and sampling factor; the
     builder itself only handles the strategy-independent steps, i.e. FEM assembly and interface
@@ -171,8 +171,8 @@ class SPDEPriorBuilder:
             component_strategy (SPDEComponentStrategy): Strategy for composing FEM matrices into
                 the prior's precision operator, covariance operator and sampling factor.
             logger (BaseLogger | None, optional): Logger passed on to the built
-                [`SPDEPrior`][ls_bayesian.spde_prior.spde_prior.SPDEPrior] and to the
-                [`InverseMatrixSolver`][ls_bayesian.spde_prior.components.InverseMatrixSolver]
+                :py:obj:`~ls_bayesian.spde_prior.spde_prior.SPDEPrior` and to the
+                :py:obj:`~ls_bayesian.spde_prior.components.InverseMatrixSolver`
                 components assembled by the strategy. Nothing is logged if `None`. The caller owns
                 the logger's lifetime; the builder never constructs its own. Defaults to `None`.
         """
@@ -206,10 +206,12 @@ class SPDEPriorBuilder:
         """Build the SPDE-based prior.
 
         Internally, this method assembles all dolfinx structures, delegates the composition of a
-        hierarchy of [`PETScComponents`][ls_bayesian.spde_prior.components.PETScComponent] to the
-        injected [`SPDEComponentStrategy`][ls_bayesian.spde_prior.builder.SPDEComponentStrategy],
-        wraps them in [`InterfaceComponents`][ls_bayesian.spde_prior.components.InterfaceComponent]
-        and hands them to the [`SPDEPrior`][ls_bayesian.spde_prior.spde_prior.SPDEPrior] class.
+        hierarchy of
+        :py:obj:`PETScComponents <ls_bayesian.spde_prior.components.PETScComponent>` to the
+        injected :py:obj:`~ls_bayesian.spde_prior.builder.SPDEComponentStrategy`,
+        wraps them in
+        :py:obj:`InterfaceComponents <ls_bayesian.spde_prior.components.InterfaceComponent>`
+        and hands them to the :py:obj:`~ls_bayesian.spde_prior.spde_prior.SPDEPrior` class.
 
         Returns:
             spde_prior.SPDEPrior: The constructed SPDE-based prior.
@@ -254,7 +256,7 @@ class SPDEPriorBuilder:
             tuple[PETSc.Mat, PETSc.Mat, PETSc.Mat, PETSc.Mat, fem.FEMConverter]:
                 mass matrix $M$, SPDE matrix $A$, block-diagonal matrix $\widehat{M}_e$,
                 transposed DoF map matrix $L^T$,
-                [`FEMConverter`][ls_bayesian.spde_prior.fem.FEMConverter] object.
+                :py:obj:`~ls_bayesian.spde_prior.fem.FEMConverter` object.
         """
         function_space = dlx.fem.functionspace(self._mesh, self._fe_data)
         mass_matrix_form, spde_matrix_form = fem.generate_forms(

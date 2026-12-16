@@ -36,7 +36,7 @@ def apply_columnwise(
 # ==================================================================================================
 class ReferenceCovariance(ABC):
     r"""ABC interface for the covariance $\Gamma_0$ of the Gaussian that a
-    [`LowRankGaussian`][ls_bayesian.lowrank.gaussian.LowRankGaussian] corrects.
+    :py:obj:`~ls_bayesian.lowrank.gaussian.LowRankGaussian` corrects.
 
     The low-rank formulas (Villa, Petra, Ghattas, 2021; Saibaba, Lee, Kitanidis, 2016) need
     $\Gamma_0$ and $\Gamma_0^{-1}$ to be exact inverses of each other and symmetric positive

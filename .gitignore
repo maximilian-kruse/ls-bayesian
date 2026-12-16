@@ -226,3 +226,7 @@ src/ls_bayesian/_version.py
 
 # Claude
 .claude/
+
+# Sphinx
+docs/api/generated/
+docs/tutorials/

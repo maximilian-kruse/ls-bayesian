@@ -96,7 +96,7 @@ def get_ordered_vertices_and_cells(
     """Get vertex coordinates and cell connectivity of a mesh, in the input node order.
 
     Vertex vectors handled elsewhere in this module (see the module docstring, and
-    [`FEMConverter`][ls_bayesian.spde_prior.fem.FEMConverter]) are ordered by input node index, not
+    :py:obj:`~ls_bayesian.spde_prior.fem.FEMConverter`) are ordered by input node index, not
     by dolfinx's own internal geometry node order: dolfinx is free to renumber geometry nodes
     internally, e.g. for cache locality, even on a single process, so `mesh.geometry.x` and
     `mesh.geometry.dofmaps[0]` correspond, in general, not to the input node order.
@@ -113,8 +113,7 @@ def get_ordered_vertices_and_cells(
             geometry nodes.
 
     Returns:
-        tuple[np.ndarray[tuple[int, int], np.dtype[np.float64]],
-              np.ndarray[tuple[int, int], np.dtype[np.int64]]]: Vertex coordinates, shape
+        tuple[np.ndarray, np.ndarray]: Vertex coordinates, shape
             `(vertex_space_dim, geometric_dim)`, and cell connectivity indexing into the vertex
             coordinates, shape `(num_cells, num_cell_vertices)`. Both are replicated identically
             on every process, and cells are ordered by their input index.

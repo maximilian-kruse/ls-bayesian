@@ -58,14 +58,12 @@ class BilaplacianComponentStrategy(SPDEComponentStrategy):
             amg_solver_settings (components.InverseMatrixSolverSettings): Solver settings for the
                 AMG-preconditioned inverse of the SPDE matrix.
             logger (BaseLogger | None, optional): Logger passed on to the
-                [`InverseMatrixSolver`][ls_bayesian.spde_prior.components.InverseMatrixSolver]
+                :py:obj:`~ls_bayesian.spde_prior.components.InverseMatrixSolver`
                 components for convergence diagnostics. Nothing is logged if `None`. Defaults to
                 `None`.
 
         Returns:
-            tuple[components.PETScComponent,
-                  components.PETScComponent,
-                  components.PETScComponent]:
+            tuple[components.PETScComponent, components.PETScComponent, components.PETScComponent]:
                 Precision operator $\mathcal{C}^{-1}$,
                 covariance operator $\mathcal{C}$,
                 sampling factor $\widehat{\mathcal{C}}$.

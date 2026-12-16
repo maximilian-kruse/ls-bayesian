@@ -20,14 +20,14 @@ class SPDEPrior:
     simply utilizes objects for the (representation of) a covariance operator $\mathcal{C}$, its
     factorization $\widehat{\mathcal{C}}$, and a precision operator $\mathcal{C}^{-1}$. These
     components have to adhere to the interface prescribed by the
-    [`InterfaceComponent`][ls_bayesian.spde_prior.components.InterfaceComponent] class. The
+    :py:obj:`~ls_bayesian.spde_prior.components.InterfaceComponent` class. The
     necessary objects can be manually assembled and be handed to the `SPDEPrior` class for maximum
-    flexibility. On the other hand, the [`builder`][ls_bayesian.spde_prior.builder] module provides
+    flexibility. On the other hand, the :py:obj:`~ls_bayesian.spde_prior.builder` module provides
     a convenient alternative for the setup of a preconfigured prior object.
 
     All public vectors are given on the mesh vertices. Internally, they are converted to the DoFs
     of the underlying function space via a
-    [`FEMConverter`][ls_bayesian.spde_prior.fem.FEMConverter].
+    :py:obj:`~ls_bayesian.spde_prior.fem.FEMConverter`.
 
     Methods:
         evaluate_cost: Evaluate the cost/negative log-probability for a given parameter vector.
@@ -71,14 +71,14 @@ class SPDEPrior:
                 and DoF-based representation of vectors.
             seed (int): Random seed for the internal random number generator.
             logger (BaseLogger | None, optional): Logger for evaluation diagnostics of
-                [`evaluate_cost`][ls_bayesian.spde_prior.spde_prior.SPDEPrior.evaluate_cost],
-                [`evaluate_gradient`][ls_bayesian.spde_prior.spde_prior.SPDEPrior.evaluate_gradient]
+                :py:obj:`~ls_bayesian.spde_prior.spde_prior.SPDEPrior.evaluate_cost`,
+                :py:obj:`~ls_bayesian.spde_prior.spde_prior.SPDEPrior.evaluate_gradient`
                 and
-                [`evaluate_hessian_vector_product`][ls_bayesian.spde_prior.spde_prior.SPDEPrior.evaluate_hessian_vector_product].
+                :py:obj:`~ls_bayesian.spde_prior.spde_prior.SPDEPrior.evaluate_hessian_vector_product`.
                 Nothing is logged if `None`. The caller owns the logger's lifetime (construction,
                 closing); the prior never constructs its own logger, so the same logger can be
                 shared with other components, e.g. a
-                [`LogPosterior`][ls_bayesian.posterior.posterior.LogPosterior]. Defaults to `None`.
+                :py:obj:`~ls_bayesian.posterior.posterior.LogPosterior`. Defaults to `None`.
 
         Raises:
             ValueError: Checks that the mean vector is given on the mesh vertices.
@@ -173,7 +173,7 @@ class SPDEPrior:
         $J(m) = \frac{1}{2}(u - \overline{u})^T \mathcal{C}^{-1} (u - \overline{u})$, and the chain
         rule gives $\nabla_m J(m) = I^T \mathcal{C}^{-1} (u - \overline{u})$. The adjoint $I^T$ is
         applied via
-        [`FEMConverter.convert_vertex_values_to_dof_adjoint`][ls_bayesian.spde_prior.fem.FEMConverter.convert_vertex_values_to_dof_adjoint],
+        :py:obj:`~ls_bayesian.spde_prior.fem.FEMConverter.convert_vertex_values_to_dof_adjoint`,
         which coincides with the plain vertex conversion for a P1 function space, but not in
         general (see that method's docstring).
 
@@ -247,12 +247,12 @@ class SPDEPrior:
         """Apply the covariance operator to a given parameter vector.
 
         This method converts its DoF-space result back to vertex space with
-        [`FEMConverter.convert_dofs_to_vertex_values`][ls_bayesian.spde_prior.fem.FEMConverter.convert_dofs_to_vertex_values],
+        :py:obj:`~ls_bayesian.spde_prior.fem.FEMConverter.convert_dofs_to_vertex_values`,
         not its adjoint (unlike
-        [`apply_precision_operator`][ls_bayesian.spde_prior.spde_prior.SPDEPrior.apply_precision_operator]):
+        :py:obj:`~ls_bayesian.spde_prior.spde_prior.SPDEPrior.apply_precision_operator`):
         the covariance operator is not a derivative, and this expresses the vertex-space field
         that the DoF-space operator produces, matching
-        [`generate_sample`][ls_bayesian.spde_prior.spde_prior.SPDEPrior.generate_sample]. For a
+        :py:obj:`~ls_bayesian.spde_prior.spde_prior.SPDEPrior.generate_sample`. For a
         function space of degree higher than one, this vertex-space representation is not
         guaranteed to be symmetric or to be the inverse of `apply_precision_operator`; it agrees
         with it, as expected of an inverse covariance/precision pair, only for a P1 function space.
@@ -311,10 +311,10 @@ class SPDEPrior:
 
         The precision operator is the (constant) Hessian of the cost, so its vertex-space
         representation must agree with
-        [`evaluate_hessian_vector_product`][ls_bayesian.spde_prior.spde_prior.SPDEPrior.evaluate_hessian_vector_product]:
+        :py:obj:`~ls_bayesian.spde_prior.spde_prior.SPDEPrior.evaluate_hessian_vector_product`:
         with $I$ the vertex-to-DoF interpolation, this computes $I^T \mathcal{C}^{-1} I(\hat{m})$,
         pulling the DoF-space result back to vertex space via
-        [`FEMConverter.convert_vertex_values_to_dof_adjoint`][ls_bayesian.spde_prior.fem.FEMConverter.convert_vertex_values_to_dof_adjoint].
+        :py:obj:`~ls_bayesian.spde_prior.fem.FEMConverter.convert_vertex_values_to_dof_adjoint`.
 
         Args:
             parameter_vector (np.ndarray[tuple[int], np.dtype[np.float64]]): Parameter candidate for
@@ -373,7 +373,7 @@ class SPDEPrior:
     ) -> None:
         """Log a warning if any vector entry is not finite, if a logger is attached.
 
-        See [`_warn_if_not_finite`][ls_bayesian.spde_prior.spde_prior.SPDEPrior._warn_if_not_finite]
+        See :py:obj:`~ls_bayesian.spde_prior.spde_prior.SPDEPrior._warn_if_not_finite`
         for why this is a warning rather than an error.
         """
         if self._logger is not None and not np.all(np.isfinite(vector)):

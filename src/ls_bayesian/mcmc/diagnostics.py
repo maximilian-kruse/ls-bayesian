@@ -27,7 +27,7 @@ a chain that drifts, and $\widehat R$ is defined for a single chain.
 The full time series of a block of components is loaded at once, so that the autocovariance at
 *all* lags follows from one FFT per component and series, with no cap on the lag. Memory is
 $O(M N b)$ for a block of `component_block_size` $= b$ components, and the chains can be disk-backed
-arrays, e.g. from [`ZarrStorage`][ls_bayesian.mcmc.storage.ZarrStorage], whose components are read
+arrays, e.g. from :py:obj:`~ls_bayesian.mcmc.storage.ZarrStorage`, whose components are read
 block by block.
 
 Not provided: the rank-normalized bulk/tail ESS and $\widehat R$ of Vehtari et al. They need global

@@ -81,7 +81,7 @@ class BaseLogger:
     level and above.
 
     The logger holds an open log file until it is closed, either explicitly via
-    [`close`][ls_bayesian.common.logging.BaseLogger.close], by using it as a context manager, or
+    :py:obj:`~ls_bayesian.common.logging.BaseLogger.close`, by using it as a context manager, or
     at the latest when it is garbage collected or the interpreter exits. Logging to a closed logger
     raises an error.
 

@@ -35,6 +35,7 @@ The environments add the dependencies of the subpackages as needed:
 | `mcmc` | `default` + Zarr and ArviZ: `mcmc` |
 | `dev` | Ruff and pre-commit |
 | `examples` | `prior` + `mcmc` + Jupyter and plotting, to run the tutorial notebooks |
+| `docs` | `examples` + Sphinx and its extensions, to build the documentation |
 | `test` | `examples` + pytest and the notebook runner |
 
 For a first example, see the tutorial notebooks under [`examples`](examples), which also serve as integration tests:
@@ -55,6 +56,11 @@ pixi run -e dev ruff check src tests
 pixi run -e dev ruff format src tests
 pixi run -e test pytest
 pixi run -e dev pre-commit install
+```
+The documentation is built with Sphinx; the tutorial notebooks are executed during the build:
+```bash
+pixi run -e docs docs        # build into docs/_build/html
+pixi run -e docs docs-serve  # serve at http://127.0.0.1:8000 and rebuild on changes
 ```
 The tests of each subpackage live in `tests/<subpackage>`, split into `unit`, `integration` and, for MPI, `parallel`. The MPI tests are run with
 ```bash

@@ -7,10 +7,10 @@ $$
 \frac{d\mu}{d\mu_0} \propto \exp(-\Phi(u)).
 $$
 
-The potential $\Phi$ is a [`TargetMeasure`][ls_bayesian.mcmc.measures.TargetMeasure], the
+The potential $\Phi$ is a :py:obj:`~ls_bayesian.mcmc.measures.TargetMeasure`, the
 reference $\mu_0$, the measure a pCN sampler proposes from and the preconditioner of MALA and HMC
-are [`GaussianMeasure`][ls_bayesian.mcmc.measures.GaussianMeasure]s. The potential and the
-reference are combined in an [`MCMCModel`][ls_bayesian.mcmc.measures.MCMCModel].
+are :py:obj:`~ls_bayesian.mcmc.measures.GaussianMeasure`s. The potential and the
+reference are combined in an :py:obj:`~ls_bayesian.mcmc.measures.MCMCModel`.
 
 Types:
     Vector: A state, a gradient or any other vector of coefficients.
@@ -33,7 +33,7 @@ Vector = np.ndarray[tuple[int], np.dtype[np.float64]]
 # ==================================================================================================
 class TargetMeasure(ABC):
     r"""ABC interface for the potential $\Phi(u)$ of the target $\mu$, relative to the reference
-    measure $\mu_0$ of the [`MCMCModel`][ls_bayesian.mcmc.measures.MCMCModel] it is part of.
+    measure $\mu_0$ of the :py:obj:`~ls_bayesian.mcmc.measures.MCMCModel` it is part of.
 
     Methods:
         evaluate_potential: Evaluate $\Phi(u)$.
@@ -55,7 +55,7 @@ class TargetMeasure(ABC):
 # --------------------------------------------------------------------------------------------------
 class DifferentiableTargetMeasure(TargetMeasure):
     r"""`TargetMeasure` additionally exposing the gradient $\nabla\Phi(u)$, for algorithms that use
-    it (e.g. [`MALAAlgorithm`][ls_bayesian.mcmc.algorithms.mala.MALAAlgorithm]).
+    it (e.g. :py:obj:`~ls_bayesian.mcmc.algorithms.mala.MALAAlgorithm`).
 
     Methods:
         evaluate_potential: Evaluate $\Phi(u)$.
@@ -81,8 +81,8 @@ class GaussianMeasure(ABC):
     precision actions, and a covariance factorization for drawing samples.
 
     The interface does not fix the role of the measure: it is the reference $\mu_0$ of an
-    [`MCMCModel`][ls_bayesian.mcmc.measures.MCMCModel] or the measure a
-    [`PCNAlgorithm`][ls_bayesian.mcmc.algorithms.pcn.PCNAlgorithm] proposes from. An algorithm
+    :py:obj:`~ls_bayesian.mcmc.measures.MCMCModel` or the measure a
+    :py:obj:`~ls_bayesian.mcmc.algorithms.pcn.PCNAlgorithm` proposes from. An algorithm
     reads only the methods its role needs.
 
     Methods:
@@ -167,7 +167,7 @@ class MCMCModel:
     r"""A target $\mu$ given by its potential $\Phi$ relative to a Gaussian reference measure
     $\mu_0$, $\frac{d\mu}{d\mu_0} \propto \exp(-\Phi)$.
 
-    Every [`MCMCAlgorithm`][ls_bayesian.mcmc.algorithm.MCMCAlgorithm] needs both, since $\Phi$ is
+    Every :py:obj:`~ls_bayesian.mcmc.algorithm.MCMCAlgorithm` needs both, since $\Phi$ is
     only meaningful relative to $\mu_0$. Any further object an algorithm uses, such as the
     measure a pCN sampler proposes from or a preconditioner, is an argument of that algorithm.
 

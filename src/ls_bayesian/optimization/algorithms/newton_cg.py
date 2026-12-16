@@ -100,17 +100,17 @@ class NewtonCGOptimizer(BaseOptimizer):
 
     In every iteration the Newton system $\mathbf{H}_k\mathbf{p} = -\mathbf{g}_k$ is solved
     approximately by
-    [`TruncatedConjugateGradient`][ls_bayesian.optimization.components.truncated_cg.TruncatedConjugateGradient]
+    :py:obj:`~ls_bayesian.optimization.components.truncated_cg.TruncatedConjugateGradient`
     with the relative tolerance
     $\eta_k = \min\{\eta_\mathrm{max}, \sqrt{\|\mathbf{g}_k\| / \|\mathbf{g}_0\|}\}$ (clipped from
     below), using only Hessian-vector products from
     `model.evaluate_hessian_vector_product`. The step is then made safe by the injected
-    [`GlobalizationStrategy`][ls_bayesian.optimization.components.globalization.generic.GlobalizationStrategy],
+    :py:obj:`~ls_bayesian.optimization.components.globalization.generic.GlobalizationStrategy`,
     a line search or a trust region. Either way the loss itself decides which steps are taken, so
     the Hessian may be a Gauss-Newton approximation. If the CG direction is not a descent
     direction in floating point, the steepest-descent direction $-\mathbf{g}_k$ is used instead.
 
-    As described in [`OptimizationModel`][ls_bayesian.optimization.model.OptimizationModel], the
+    As described in :py:obj:`~ls_bayesian.optimization.model.OptimizationModel`, the
     gradient and the Hessian-vector product must be Riesz representers under the model's inner
     product. In a Cameron-Martin space the prior is the identity part of the Hessian, which is
     what makes CG converge in few iterations: it only has to resolve the data-dominated

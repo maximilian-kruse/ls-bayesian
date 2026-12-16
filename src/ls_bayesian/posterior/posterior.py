@@ -26,18 +26,18 @@ class LogPosterior:
     r"""Negative log-posterior $J(m) = \Phi(F(m)) + R(m)$.
 
     The posterior composes three independent components, each adhering to an interface in the
-    [`interfaces`][ls_bayesian.posterior.interfaces] module:
+    :py:obj:`~ls_bayesian.posterior.interfaces` module:
 
-    - a [`ParameterToSolutionMap`][ls_bayesian.posterior.interfaces.ParameterToSolutionMap] $F$,
-    - a [`Likelihood`][ls_bayesian.posterior.interfaces.Likelihood] $\Phi$ on the solution space,
-    - a [`GaussianPrior`][ls_bayesian.posterior.interfaces.GaussianPrior] with negative
+    - a :py:obj:`~ls_bayesian.posterior.interfaces.ParameterToSolutionMap` $F$,
+    - a :py:obj:`~ls_bayesian.posterior.interfaces.Likelihood` $\Phi$ on the solution space,
+    - a :py:obj:`~ls_bayesian.posterior.interfaces.GaussianPrior` with negative
       log-density $R$ on the parameter space.
 
     The gradient follows from the chain rule,
     $\nabla_m J(m) = (\nabla_m F(m))^T \nabla_u \Phi(u) + \nabla_m R(m)$ with $u = F(m)$.
 
     Intermediate results that depend only on $m$, in particular the solution $u = F(m)$, are
-    stored in an [`EvaluationCache`][ls_bayesian.posterior.cache.EvaluationCache]. Evaluating cost
+    stored in an :py:obj:`~ls_bayesian.posterior.cache.EvaluationCache`. Evaluating cost
     and gradient at the same parameter therefore solves the forward problem only once. For this to
     be valid, the components must be deterministic functions of their inputs and must not modify
     their input arrays in-place, as cached arrays are passed to them without copying. The components
@@ -390,7 +390,7 @@ class LogPosterior:
         """Log a warning if any vector entry is not finite, if a logger is attached.
 
         See
-        [`_warn_if_not_finite`][ls_bayesian.posterior.posterior.LogPosterior._warn_if_not_finite]
+        :py:obj:`~ls_bayesian.posterior.posterior.LogPosterior._warn_if_not_finite`
         for why this is a warning rather than an error.
         """
         if self._logger is not None and not np.all(np.isfinite(vector)):

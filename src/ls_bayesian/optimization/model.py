@@ -43,7 +43,7 @@ class OptimizationModel(ABC):
     and `evaluate_inner_product` disagree. Bundling all four into one interface removes the
     possibility of pairing them up inconsistently. Implementations from other subpackages are not
     coupled to this module directly; they are connected through thin adapters, mirroring
-    [`ls_bayesian.posterior.interfaces`][ls_bayesian.posterior.interfaces].
+    :py:obj:`ls_bayesian.posterior.interfaces`.
 
     Methods:
         evaluate_cost: Evaluate the objective at a point.
