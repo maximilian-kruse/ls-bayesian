@@ -34,6 +34,20 @@ CUSTOM_LBFGS_RESULT_EXPRESSIONS = {
     "natural_distance_to_minimizer": "float(np.linalg.norm(result_natural.result - minimizer))",
 }
 
+# Expressions evaluated in the newton_cg notebook's final namespace: one result per globalization,
+# plus the L-BFGS reference.
+NEWTON_CG_RESULT_EXPRESSIONS = {
+    "line_search_num_iterations": "int(result_line_search.num_iterations)",
+    "trust_region_num_iterations": "int(result_trust_region.num_iterations)",
+    "lbfgs_num_iterations": "int(result_lbfgs.num_iterations)",
+    "line_search_num_hessian_vector_products": "int(line_search_model.num_hessian_vector_products)",
+    "trust_region_num_hessian_vector_products": (
+        "int(trust_region_model.num_hessian_vector_products)"
+    ),
+    "line_search_gradient_norm": "float(result_line_search.gradient_norm_history[-1])",
+    "trust_region_gradient_norm": "float(result_trust_region.gradient_norm_history[-1])",
+}
+
 # Iteration counts are reproducible exactly: both notebooks use a seeded RNG and a fixed initial
 # guess, and the backtracking line search/two-loop recursion are deterministic given those.
 SCIPY_LBFGS_REFERENCE_VALUES = {
@@ -49,6 +63,15 @@ CUSTOM_LBFGS_REFERENCE_VALUES = {
     # to scale by yet, and convergence happens before a second iteration could use one.
     "natural_num_iterations": 1,
 }
+NEWTON_CG_REFERENCE_VALUES = {
+    "line_search_num_iterations": 12,
+    "trust_region_num_iterations": 15,
+    "lbfgs_num_iterations": 33,
+    "line_search_num_hessian_vector_products": 39,
+    "trust_region_num_hessian_vector_products": 37,
+}
+NEWTON_CG_GRADIENT_NORM_BOUND = 1e-8
+
 # The final loss and distance-to-minimizer are dominated by float64 roundoff once the optimizer
 # has converged (down to ~1e-10 to 1e-31 depending on the run), so they are correctness bounds, not
 # reproducible regression values comparable via relative tolerance.
@@ -99,3 +122,21 @@ def test_custom_lbfgs_tutorial_notebook_runs_and_converges() -> None:
     assert result_values["natural_final_loss"] < CUSTOM_LBFGS_NATURAL_FINAL_LOSS_BOUND
     assert result_values["euclidean_distance_to_minimizer"] < CUSTOM_LBFGS_EUCLIDEAN_DISTANCE_BOUND
     assert result_values["natural_distance_to_minimizer"] < CUSTOM_LBFGS_NATURAL_DISTANCE_BOUND
+
+
+# --------------------------------------------------------------------------------------------------
+def test_newton_cg_tutorial_notebook_runs_and_converges() -> None:
+    """Execute the newton_cg tutorial notebook and check that both globalizations converge, in
+    fewer iterations than L-BFGS."""
+    result_values = notebook_helpers.execute_notebook_and_extract_values(
+        helpers.NEWTON_CG_NOTEBOOK,
+        NEWTON_CG_RESULT_EXPRESSIONS,
+        timeout_seconds=helpers.NOTEBOOK_EXECUTION_TIMEOUT_SECONDS,
+    )
+
+    for key, expected_value in NEWTON_CG_REFERENCE_VALUES.items():
+        assert result_values[key] == expected_value
+    assert result_values["line_search_gradient_norm"] < NEWTON_CG_GRADIENT_NORM_BOUND
+    assert result_values["trust_region_gradient_norm"] < NEWTON_CG_GRADIENT_NORM_BOUND
+    assert result_values["line_search_num_iterations"] < result_values["lbfgs_num_iterations"]
+    assert result_values["trust_region_num_iterations"] < result_values["lbfgs_num_iterations"]

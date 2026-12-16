@@ -235,7 +235,7 @@ class FakeMCMCAlgorithm(MCMCAlgorithm[float]):
 MCMC_EXAMPLES_DIR = notebook_helpers.REPO_ROOT / "examples" / "mcmc"
 PCN_NOTEBOOK = MCMC_EXAMPLES_DIR / "pcn.ipynb"
 MALA_NOTEBOOK = MCMC_EXAMPLES_DIR / "mala.ipynb"
-PMALA_NOTEBOOK = MCMC_EXAMPLES_DIR / "pmala.ipynb"
+HMC_NOTEBOOK = MCMC_EXAMPLES_DIR / "hmc.ipynb"
 NOTEBOOK_EXECUTION_TIMEOUT_SECONDS = 120
 
 
