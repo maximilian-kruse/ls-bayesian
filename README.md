@@ -1,3 +1,5 @@
+![CI](https://img.shields.io/github/actions/workflow/status/maximilian-kruse/ls-bayesian/ci.yaml?label=CI)
+![Docs](https://img.shields.io/github/actions/workflow/status/maximilian-kruse/ls-bayesian/docs.yaml?label=Docs)
 ![Python Version](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Fmaximilian-kruse%2Fls-bayesian%2Fmain%2Fpyproject.toml)
 ![License](https://img.shields.io/github/license/maximilian-kruse/ls-bayesian)
 ![Beartype](https://github.com/beartype/beartype-assets/raw/main/badge/bear-ified.svg)
