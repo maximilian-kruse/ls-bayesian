@@ -69,13 +69,14 @@ def test_stops_at_relative_tolerance() -> None:
 
 
 # --------------------------------------------------------------------------------------------------
-def test_negative_curvature_in_first_iteration_returns_steepest_descent() -> None:
+def test_negative_curvature_in_first_iteration_returns_zero_direction() -> None:
     gradient = np.array([1.0, -2.0, 0.5])
     solver = TruncatedConjugateGradient(TruncatedCGSettings())
 
     result = solver.solve(lambda v: -v, gradient, _euclidean, 1e-6)
 
-    np.testing.assert_allclose(result.direction, -gradient)
+    np.testing.assert_allclose(result.direction, np.zeros(3))
+    np.testing.assert_allclose(result.residual, gradient)  # r = H p + g with p = 0
     assert result.reason is TruncationReason.NON_POSITIVE_CURVATURE
 
 
@@ -197,7 +198,6 @@ def test_returned_residual_gives_the_quadratic_model_value() -> None:
         )
         direction = result.direction
         model_value = gradient @ direction + 0.5 * direction @ matrix @ direction
-        assert result.residual is not None
         assert 0.5 * (gradient @ direction + direction @ result.residual) == pytest.approx(
             model_value, rel=1e-10
         )

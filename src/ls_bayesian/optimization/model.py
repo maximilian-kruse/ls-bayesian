@@ -1,13 +1,28 @@
 r"""The objective an optimizer minimizes, bundled with the geometry it is expressed in.
 
+Type aliases:
+    LossFunction: A map from a point to the objective value.
+    VectorFunction: A map from a vector to a vector, e.g. a gradient or a Hessian action.
+    InnerProductFunction: A bilinear form on two vectors.
+
 Classes:
     OptimizationModel: ABC interface for an objective, together with the inner-product space its
         gradient and Hessian-vector product are expressed in.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 
 import numpy as np
+
+type LossFunction = Callable[[np.ndarray[tuple[int], np.dtype[np.float64]]], float]
+type VectorFunction = Callable[
+    [np.ndarray[tuple[int], np.dtype[np.float64]]], np.ndarray[tuple[int], np.dtype[np.float64]]
+]
+type InnerProductFunction = Callable[
+    [np.ndarray[tuple[int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]],
+    float,
+]
 
 # Tolerance below which a negative squared norm from `evaluate_inner_product` is treated as a
 # genuine sign error rather than floating-point round-off. Set to a small multiple of the float64

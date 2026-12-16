@@ -9,7 +9,7 @@ from typing import override
 import numpy as np
 
 from ls_bayesian.optimization.algorithms.scipy_lbfgs_b import ScipyLBFGSBSettings
-from ls_bayesian.optimization.components.line_search import (
+from ls_bayesian.optimization.components.globalization.line_search import (
     LineSearchProblem,
     LineSearchResult,
     LineSearchStrategy,
@@ -18,8 +18,7 @@ from ls_bayesian.optimization.model import OptimizationModel
 from ls_bayesian.optimization.optimizer import (
     BaseOptimizer,
     IterationCallback,
-    OptimizationHistory,
-    OptimizationResult,
+    RunOutcome,
 )
 from tests import notebook_helpers
 
@@ -272,12 +271,29 @@ class ConstantInnerProductModel(OptimizationModel):
 
 
 # ==================================================================================================
+class GradientRecordingModel(QuadraticModel):
+    """Quadratic model that records the points `evaluate_gradient` is called at."""
+
+    def __init__(self, matrix: np.ndarray, minimizer: np.ndarray) -> None:
+        super().__init__(matrix, minimizer)
+        self.gradient_points: list[np.ndarray] = []
+
+    @override
+    def evaluate_gradient(self, parameter_vector: np.ndarray) -> np.ndarray:
+        self.gradient_points.append(parameter_vector.copy())
+        return super().evaluate_gradient(parameter_vector)
+
+    @property
+    def num_distinct_gradient_points(self) -> int:
+        """Number of different points the gradient was evaluated at."""
+        return len({point.tobytes() for point in self.gradient_points})
+
+
+# ==================================================================================================
 class FakeOptimizer(BaseOptimizer):
     """Deterministic double for testing `BaseOptimizer.run()`'s orchestration in isolation from
     any real backend: performs a fixed number of gradient-descent-like steps, calling `callback`
     once per step."""
-
-    requires_hessian: bool = False
 
     def __init__(self, num_iterations: int = 2, step_size: float = 0.1, logger=None) -> None:
         super().__init__(logger=logger)
@@ -290,7 +306,7 @@ class FakeOptimizer(BaseOptimizer):
         initial_guess: np.ndarray,
         model: OptimizationModel,
         callback: IterationCallback,
-    ) -> np.ndarray:
+    ) -> RunOutcome:
         point = initial_guess.copy()
         for _ in range(self.num_iterations):
             loss = model.evaluate_cost(point)
@@ -298,29 +314,14 @@ class FakeOptimizer(BaseOptimizer):
             gradient_norm = model.evaluate_norm(gradient)
             point = point - self.step_size * gradient
             callback(loss, gradient_norm)
-        return point
-
-    @override
-    def _create_optimization_result(
-        self, raw_result: np.ndarray, history: OptimizationHistory
-    ) -> OptimizationResult:
-        return OptimizationResult(
-            result=raw_result,
-            loss_history=history.loss_history,
-            gradient_norm_history=history.gradient_norm_history,
-            num_iterations=self.num_iterations,
-            success=True,
-            status_message="fake optimizer finished",
-        )
+        return RunOutcome(point, self.num_iterations, True, "fake optimizer finished")
 
 
 # ==================================================================================================
 class FakeHessianOptimizer(FakeOptimizer):
-    """Like `FakeOptimizer`, but `requires_hessian=True` and actually calls
+    """Like `FakeOptimizer`, but actually calls
     `evaluate_hessian_vector_product` once, so a model that does not support it raises
     `NotImplementedError` from within a real optimizer run."""
-
-    requires_hessian: bool = True
 
     @override
     def _run_impl(
@@ -328,7 +329,7 @@ class FakeHessianOptimizer(FakeOptimizer):
         initial_guess: np.ndarray,
         model: OptimizationModel,
         callback: IterationCallback,
-    ) -> np.ndarray:
+    ) -> RunOutcome:
         model.evaluate_hessian_vector_product(initial_guess, initial_guess)
         return super()._run_impl(initial_guess, model, callback)
 

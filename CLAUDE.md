@@ -29,12 +29,14 @@ test helpers) wire concrete pieces together.
   `evaluate_gauss_newton_hessian_vector_product` gives `J^T (grad^2 Phi) J v` of the likelihood
   part (the exact Hessian product stays unimplemented).
 - `optimization/`: `BaseOptimizer` (template over `_run_impl`) on `OptimizationModel`;
-  L-BFGS variants built from strategy components. `NewtonCGOptimizer` (`algorithms/newton_cg.py`)
+  L-BFGS variants built from strategy components; `CustomLBFGSOptimizer` accepts only a
+  `StepSizeGlobalizationStrategy` (whitelisted by type, no trust region). `NewtonCGOptimizer` (`algorithms/newton_cg.py`)
   is a truncated Newton method: `components/truncated_cg.py` solves `H p = -g` in the model's
   inner product from `OptimizationModel.evaluate_hessian_vector_product` (a Riesz representer),
-  the forcing term is `min(0.5, sqrt(||g|| / ||g_0||))`, and either any `LineSearchStrategy` or, with
-  `NewtonCGSettings.trust_region`, a Steihaug trust region (CG stops at the radius, ratio test,
-  hIPPYlib thresholds) globalizes it.
+  the forcing term is `min(0.5, sqrt(||g|| / ||g_0||))`, and an injected `GlobalizationStrategy`
+  globalizes it (subpackage `components/globalization/`: `generic.py`, `line_search.py`, `trust_region.py`; the
+  line searches are shared with L-BFGS): `LineSearchGlobalization` (any `LineSearchStrategy`)
+  or `TrustRegionGlobalization` (Steihaug: CG stops at the radius, ratio test, hIPPYlib thresholds).
 - `mcmc/`: `Sampler` drives `MCMCAlgorithm`s (pCN, MALA, pMALA, PHMC); proposal
   reference measure (`measures.py`) is deliberately separate from `GaussianPrior`. `PHMCAlgorithm` is
   the infinity-mHMC of Beskos et al. (2017) with a fixed Gaussian `approximation` as mass matrix

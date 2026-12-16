@@ -9,6 +9,7 @@ Classes:
         product.
 """
 
+import math
 from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -20,17 +21,17 @@ from beartype.vale import Is
 
 from ls_bayesian.common.logging import BaseLogger
 from ls_bayesian.optimization.components.cautious_update import CorrectionPairAcceptanceStrategy
-from ls_bayesian.optimization.components.line_search import (
-    LineSearchProblem,
-    LineSearchStrategy,
+from ls_bayesian.optimization.components.globalization.generic import (
+    StepOutcome,
+    StepProposal,
+    StepSizeGlobalizationStrategy,
 )
 from ls_bayesian.optimization.components.seed_scaling import SeedScalingStrategy
 from ls_bayesian.optimization.model import OptimizationModel
 from ls_bayesian.optimization.optimizer import (
     BaseOptimizer,
     IterationCallback,
-    OptimizationHistory,
-    OptimizationResult,
+    RunOutcome,
 )
 
 # Initial operator to be used as action of Hessian approximation in double loop recursion
@@ -141,57 +142,40 @@ class CustomLBFGSSettings:
 
 
 # ==================================================================================================
-@dataclass(frozen=True)
-class _CustomLBFGSRawResult:
-    """Raw result of `CustomLBFGSOptimizer._run_impl`, mapped onto `OptimizationResult` by
-    `_create_optimization_result`."""
-
-    final_point: np.ndarray[tuple[int], np.dtype[np.float64]]
-    num_iterations: int
-    converged: bool
-    final_gradient_norm: float
-    line_search_failed: bool = False
-
-
-# ==================================================================================================
 class CustomLBFGSOptimizer(BaseOptimizer):
     r"""L-BFGS with cautious updating, generalized to an arbitrary inner-product space.
 
-    Combines the two-loop recursion, an injected line search (e.g. `ArmijoBacktrackingLineSearch`
-    or `StrongWolfeLineSearch`), and cautious correction-pair updating, generalized from a
+    Combines the two-loop recursion, an injected globalization strategy (e.g.
+    `LineSearchGlobalization` around an `ArmijoBacktrackingLineSearch` or `StrongWolfeLineSearch`),
+    and cautious correction-pair updating, generalized from a
     Cameron-Martin space to whatever inner product
     the [`OptimizationModel`][ls_bayesian.optimization.model.OptimizationModel] passed to `run`
     implements via `evaluate_inner_product`/`evaluate_norm`. `optimization` never depends on where
     that inner product comes from (e.g. a Cameron-Martin inner product induced by a Bayesian
     prior's covariance, built in another subpackage).
 
-    **`model.evaluate_gradient` must return the Riesz representer of the objective's derivative
-    under `model.evaluate_inner_product`** -- e.g. the Cameron-Martin representer, not an
-    L2/Euclidean discretized gradient. Converting between representers (e.g. applying a prior
-    covariance operator to a raw discretized gradient) is the caller's responsibility, performed
-    outside this class, when implementing the `OptimizationModel`.
+    As described in [`OptimizationModel`][ls_bayesian.optimization.model.OptimizationModel], the
+    gradient must be the Riesz representer under the model's inner product, e.g. the
+    Cameron-Martin representer, not an L2 discretized gradient. Converting between representers is
+    the model's responsibility.
 
     The injected
-    [`LineSearchStrategy`][ls_bayesian.optimization.components.line_search.LineSearchStrategy]
-    caps its number of trial steps and returns a
-    [`LineSearchResult`][ls_bayesian.optimization.components.line_search.LineSearchResult] with
-    `success=False` if none succeeds, since an unbounded loop could hang if `search_direction` is
-    not a genuine descent direction due to numerical error. On such a failure the run terminates
-    gracefully: it returns the last accepted iterate with `success=False` instead of raising.
+    [`StepSizeGlobalizationStrategy`][ls_bayesian.optimization.components.globalization.generic.StepSizeGlobalizationStrategy]
+    caps its number of trial steps and reports `FAILED` if none succeeds, since an unbounded loop
+    could hang if `search_direction` is not a genuine descent direction due to numerical error. On
+    such a failure the run terminates gracefully: it returns the last accepted iterate with
+    `success=False` instead of raising. The two-loop recursion cannot restrict its direction to a
+    radius, so strategies with a trust region are not accepted.
+
     This class adds `maximum_num_iterations` and `gradient_norm_tolerance` (Sec.
     `CustomLBFGSSettings`) as explicit stopping criteria.
-
-    Attributes:
-        requires_hessian (bool): Always `False`; this method does not use Hessian information.
     """
-
-    requires_hessian: bool = False
 
     # ----------------------------------------------------------------------------------------------
     def __init__(
         self,
         settings: CustomLBFGSSettings,
-        line_search: LineSearchStrategy,
+        globalization: StepSizeGlobalizationStrategy,
         acceptance_strategy: CorrectionPairAcceptanceStrategy,
         seed_scaling_strategy: SeedScalingStrategy,
         seed_operator: SeedOperator = lambda vector: vector,
@@ -201,7 +185,8 @@ class CustomLBFGSOptimizer(BaseOptimizer):
 
         Args:
             settings (CustomLBFGSSettings): Settings for the optimizer.
-            line_search (LineSearch): Step-size selection strategy.
+            globalization (StepSizeGlobalizationStrategy): How the step size along the proposed
+                direction is chosen, e.g. `LineSearchGlobalization`.
             acceptance_strategy (CorrectionPairAcceptanceStrategy): Correction-pair acceptance
                 policy.
             seed_scaling_strategy (SeedScalingStrategy): Policy scaling `seed_operator`'s output
@@ -219,10 +204,104 @@ class CustomLBFGSOptimizer(BaseOptimizer):
         """
         super().__init__(logger=logger)
         self._settings = settings
-        self._line_search = line_search
+        self._globalization = globalization
         self._acceptance_strategy = acceptance_strategy
         self._seed_scaling_strategy = seed_scaling_strategy
         self._seed_operator = seed_operator
+
+    # ----------------------------------------------------------------------------------------------
+    @override
+    def _run_impl(
+        self,
+        initial_guess: np.ndarray[tuple[int], np.dtype[np.float64]],
+        model: OptimizationModel,
+        callback: IterationCallback,
+    ) -> RunOutcome:
+        """Run the outer iteration: two-loop recursion for the direction, globalization for the
+        step, cautious updating for whether to store the new correction pair, until convergence or
+        `maximum_num_iterations` is reached, or the globalization fails to find an acceptable step.
+        In the latter case the last accepted iterate is returned with `success=False`; the failed
+        iteration is not reported to `callback`.
+
+        Raises:
+            ValueError: If the acceptance strategy accepts a correction pair with non-positive
+                curvature $(s, y) \\leq 0$, which would make the correction pair's reciprocal
+                $\\rho$ ill-defined or sign-flip the limited-memory inverse-Hessian approximation.
+                `CautiousUpdateStrategy` guards against this; a permissive strategy such as
+                `AlwaysAcceptStrategy` does not.
+        """
+        loss_function = model.evaluate_cost
+        inner_product = model.evaluate_inner_product
+        correction_pairs = CorrectionPairStore(self._settings.memory_size)
+
+        current_point = initial_guess.copy()
+        current_loss = loss_function(current_point)
+        current_gradient = model.evaluate_gradient(current_point)
+        gradient_norm = model.evaluate_norm(current_gradient)
+        iteration = 0
+        converged = gradient_norm <= self._settings.gradient_norm_tolerance
+        globalization_failed = False
+
+        while not converged and iteration < self._settings.maximum_num_iterations:
+            search_direction = self._two_loop_recursion(current_gradient, correction_pairs, model)
+
+            step_result = self._globalization.take_step(
+                StepProposal(
+                    model=model,
+                    current_point=current_point,
+                    current_loss=current_loss,
+                    current_gradient=current_gradient,
+                    search_direction=search_direction,
+                    predicted_reduction=math.nan,
+                    reached_boundary=False,
+                )
+            )
+            if step_result.outcome is not StepOutcome.ACCEPTED:
+                globalization_failed = True
+                break
+            next_point = step_result.next_point
+            next_loss = step_result.next_loss
+            next_gradient = step_result.next_gradient
+
+            state_difference = next_point - current_point
+            gradient_difference = next_gradient - current_gradient
+            pair_accepted = self._acceptance_strategy.accept_update(
+                state_difference, gradient_difference, current_gradient, model
+            )
+            if pair_accepted:
+                curvature = inner_product(state_difference, gradient_difference)
+                if curvature <= 0.0:
+                    raise ValueError(
+                        "Correction pair accepted by the acceptance strategy has non-positive "
+                        f"curvature (s, y) = {curvature}; the limited-memory inverse-Hessian "
+                        "approximation requires (s, y) > 0 to stay positive definite."
+                    )
+                correction_pairs.add(
+                    state_difference, gradient_difference, inner_product_reciprocal=1.0 / curvature
+                )
+
+            current_point, current_loss, current_gradient = next_point, next_loss, next_gradient
+            gradient_norm = model.evaluate_norm(current_gradient)
+            iteration += 1
+            self._log_debug_iteration_detail(iteration, step_result.detail, pair_accepted)
+            callback(current_loss, gradient_norm)
+            converged = gradient_norm <= self._settings.gradient_norm_tolerance
+
+        if converged:
+            status_message = (
+                f"Converged: gradient norm {gradient_norm:.3e} <= tolerance "
+                f"{self._settings.gradient_norm_tolerance:.3e}."
+            )
+        elif globalization_failed:
+            status_message = (
+                f"{self._globalization.name} failed after {iteration} iterations (gradient norm "
+                f"{gradient_norm:.3e}); returning the last accepted iterate."
+            )
+        else:
+            status_message = (
+                f"Did not converge within {self._settings.maximum_num_iterations} iterations."
+            )
+        return RunOutcome(current_point, iteration, converged, status_message)
 
     # ----------------------------------------------------------------------------------------------
     def _two_loop_recursion(
@@ -287,129 +366,9 @@ class CustomLBFGSOptimizer(BaseOptimizer):
         return -r
 
     # ----------------------------------------------------------------------------------------------
-    @override
-    def _run_impl(
-        self,
-        initial_guess: np.ndarray[tuple[int], np.dtype[np.float64]],
-        model: OptimizationModel,
-        callback: IterationCallback,
-    ) -> _CustomLBFGSRawResult:
-        """Run the outer iteration: two-loop recursion for the direction, line search for the
-        step, cautious updating for whether to store the new correction pair, until convergence or
-        `maximum_num_iterations` is reached, or the line search fails to find an acceptable step.
-        In the latter case the last accepted iterate is returned and the failure is
-        recorded in the raw result; the failed iteration is not reported to `callback`.
-
-        Raises:
-            ValueError: If the acceptance strategy accepts a correction pair with non-positive
-                curvature $(s, y) \\leq 0$, which would make the correction pair's reciprocal
-                $\\rho$ ill-defined or sign-flip the limited-memory inverse-Hessian approximation.
-                `CautiousUpdateStrategy` guards against this; a permissive strategy such as
-                `AlwaysAcceptStrategy` does not.
-        """
-        loss_function = model.evaluate_cost
-        gradient_function = model.evaluate_gradient
-        inner_product = model.evaluate_inner_product
-        correction_pairs = CorrectionPairStore(self._settings.memory_size)
-
-        current_point = initial_guess.copy()
-        current_loss = loss_function(current_point)
-        current_gradient = gradient_function(current_point)
-        gradient_norm = model.evaluate_norm(current_gradient)
-        iteration = 0
-        converged = gradient_norm <= self._settings.gradient_norm_tolerance
-        line_search_failed = False
-
-        while not converged and iteration < self._settings.maximum_num_iterations:
-            search_direction = self._two_loop_recursion(current_gradient, correction_pairs, model)
-
-            line_search_result = self._line_search.find_step_size(
-                LineSearchProblem(
-                    current_point=current_point,
-                    search_direction=search_direction,
-                    current_loss=current_loss,
-                    current_gradient=current_gradient,
-                    loss_function=loss_function,
-                    gradient_function=gradient_function,
-                    inner_product=inner_product,
-                )
-            )
-            if not line_search_result.success:
-                line_search_failed = True
-                break
-            next_point = current_point + line_search_result.step_size * search_direction
-            next_loss = line_search_result.loss
-            next_gradient = gradient_function(next_point)
-
-            state_difference = next_point - current_point
-            gradient_difference = next_gradient - current_gradient
-            pair_accepted = self._acceptance_strategy.accept_update(
-                state_difference, gradient_difference, current_gradient, model
-            )
-            if pair_accepted:
-                curvature = inner_product(state_difference, gradient_difference)
-                if curvature <= 0.0:
-                    raise ValueError(
-                        "Correction pair accepted by the acceptance strategy has non-positive "
-                        f"curvature (s, y) = {curvature}; the limited-memory inverse-Hessian "
-                        "approximation requires (s, y) > 0 to stay positive definite."
-                    )
-                correction_pairs.add(
-                    state_difference, gradient_difference, inner_product_reciprocal=1.0 / curvature
-                )
-
-            current_point, current_loss, current_gradient = next_point, next_loss, next_gradient
-            gradient_norm = model.evaluate_norm(current_gradient)
-            iteration += 1
-            self._log_debug_iteration_detail(iteration, line_search_result.step_size, pair_accepted)
-            callback(current_loss, gradient_norm)
-            converged = gradient_norm <= self._settings.gradient_norm_tolerance
-
-        return _CustomLBFGSRawResult(
-            final_point=current_point,
-            num_iterations=iteration,
-            converged=converged,
-            final_gradient_norm=gradient_norm,
-            line_search_failed=line_search_failed,
-        )
-
-    # ----------------------------------------------------------------------------------------------
-    def _log_debug_iteration_detail(
-        self, iteration: int, step_size: float, pair_accepted: bool
-    ) -> None:
-        """Log the step size taken and whether the resulting correction pair was accepted into the
-        limited-memory store, if a logger is attached."""
+    def _log_debug_iteration_detail(self, iteration: int, detail: str, pair_accepted: bool) -> None:
+        """Log the globalization detail and whether the resulting correction pair was accepted
+        into the limited-memory store, if a logger is attached."""
         if self._logger is not None:
             acceptance = "accepted" if pair_accepted else "rejected"
-            self._logger.debug(
-                f"Iteration {iteration}: step size {step_size:.3e}, correction pair {acceptance}."
-            )
-
-    # ----------------------------------------------------------------------------------------------
-    @override
-    def _create_optimization_result(
-        self, raw_result: _CustomLBFGSRawResult, history: OptimizationHistory
-    ) -> OptimizationResult:
-        """Map the raw iteration result and the recorded history onto `OptimizationResult`."""
-        if raw_result.converged:
-            status_message = (
-                f"Converged: gradient norm {raw_result.final_gradient_norm:.3e} <= tolerance "
-                f"{self._settings.gradient_norm_tolerance:.3e}."
-            )
-        elif raw_result.line_search_failed:
-            status_message = (
-                f"Line search failed after {raw_result.num_iterations} iterations (gradient norm "
-                f"{raw_result.final_gradient_norm:.3e}); returning the last accepted iterate."
-            )
-        else:
-            status_message = (
-                f"Did not converge within {self._settings.maximum_num_iterations} iterations."
-            )
-        return OptimizationResult(
-            result=raw_result.final_point,
-            loss_history=history.loss_history,
-            gradient_norm_history=history.gradient_norm_history,
-            num_iterations=raw_result.num_iterations,
-            success=raw_result.converged,
-            status_message=status_message,
-        )
+            self._logger.debug(f"Iteration {iteration}: {detail}, correction pair {acceptance}.")

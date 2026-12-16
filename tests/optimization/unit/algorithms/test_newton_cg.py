@@ -1,14 +1,17 @@
 import numpy as np
 import pytest
 
-from ls_bayesian.optimization.algorithms.newton_cg import (
-    NewtonCGOptimizer,
-    NewtonCGSettings,
-    TrustRegionSettings,
-)
-from ls_bayesian.optimization.components.line_search import (
+from ls_bayesian.optimization.algorithms.newton_cg import NewtonCGOptimizer, NewtonCGSettings
+from ls_bayesian.optimization.components.globalization.line_search import (
     ArmijoBacktrackingLineSearch,
     ArmijoBacktrackingLineSearchSettings,
+    LineSearchGlobalization,
+    StrongWolfeLineSearch,
+    StrongWolfeLineSearchSettings,
+)
+from ls_bayesian.optimization.components.globalization.trust_region import (
+    TrustRegionGlobalization,
+    TrustRegionSettings,
 )
 from tests.optimization import helpers
 
@@ -21,16 +24,13 @@ CONVERGENCE_ABSOLUTE_TOLERANCE = 1e-6
 def _optimizer(settings: NewtonCGSettings | None = None) -> NewtonCGOptimizer:
     return NewtonCGOptimizer(
         settings or NewtonCGSettings(gradient_norm_tolerance=1e-8),
-        ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings()),
+        LineSearchGlobalization(
+            ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+        ),
     )
 
 
 # ==================================================================================================
-def test_requires_hessian() -> None:
-    assert NewtonCGOptimizer.requires_hessian is True
-
-
-# --------------------------------------------------------------------------------------------------
 def test_settings_reject_inverted_forcing_bounds() -> None:
     with pytest.raises(ValueError, match="minimum_forcing_term"):
         NewtonCGSettings(minimum_forcing_term=0.6, maximum_forcing_term=0.5)
@@ -101,19 +101,8 @@ def _trust_region_optimizer(
     trust_region: TrustRegionSettings | None = None, tolerance: float = 1e-8
 ) -> NewtonCGOptimizer:
     return NewtonCGOptimizer(
-        NewtonCGSettings(
-            gradient_norm_tolerance=tolerance, trust_region=trust_region or TrustRegionSettings()
-        )
+        NewtonCGSettings(gradient_norm_tolerance=tolerance), TrustRegionGlobalization(trust_region)
     )
-
-
-# --------------------------------------------------------------------------------------------------
-def test_exactly_one_globalization_is_required() -> None:
-    line_search = ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
-    with pytest.raises(ValueError, match="Exactly one"):
-        NewtonCGOptimizer(NewtonCGSettings())
-    with pytest.raises(ValueError, match="Exactly one"):
-        NewtonCGOptimizer(NewtonCGSettings(trust_region=TrustRegionSettings()), line_search)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -137,8 +126,8 @@ def test_trust_region_settings_reject_inconsistent_thresholds() -> None:
     ],
 )
 def test_radius_update_rules(ratio: float, reached_boundary: bool, expected: float) -> None:
-    optimizer = _trust_region_optimizer()
-    assert optimizer._updated_radius(1.0, ratio, reached_boundary) == expected
+    strategy = TrustRegionGlobalization()
+    assert strategy._updated_radius(1.0, ratio, reached_boundary) == expected
 
 
 # --------------------------------------------------------------------------------------------------
@@ -152,8 +141,8 @@ def test_trust_region_quadratic_converges_and_takes_the_full_first_step() -> Non
             gradient_norm_tolerance=1e-6,
             maximum_forcing_term=1e-8,
             minimum_forcing_term=1e-10,
-            trust_region=TrustRegionSettings(),
-        )
+        ),
+        TrustRegionGlobalization(),
     )
 
     result = optimizer.run(np.zeros(DIMENSION), model)
@@ -193,15 +182,16 @@ def test_early_stopping_on_small_predicted_reduction_counts_as_converged(
     settings = NewtonCGSettings(
         gradient_norm_tolerance=1e-12,
         minimum_predicted_reduction=1e6,  # any Newton step predicts less than this
-        trust_region=TrustRegionSettings() if use_trust_region else None,
     )
-    line_search = (
-        None
+    globalization = (
+        TrustRegionGlobalization()
         if use_trust_region
-        else ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+        else LineSearchGlobalization(
+            ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+        )
     )
 
-    result = NewtonCGOptimizer(settings, line_search).run(np.zeros(DIMENSION), model)
+    result = NewtonCGOptimizer(settings, globalization).run(np.zeros(DIMENSION), model)
 
     assert result.success
     assert result.num_iterations == 0
@@ -221,10 +211,49 @@ def test_early_stopping_leaves_runs_with_large_predicted_reduction_alone() -> No
         minimum_forcing_term=1e-10,
         minimum_predicted_reduction=1e-12,
     )
-    line_search = ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+    globalization = LineSearchGlobalization(
+        ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+    )
 
-    result = NewtonCGOptimizer(settings, line_search).run(np.zeros(DIMENSION), model)
+    result = NewtonCGOptimizer(settings, globalization).run(np.zeros(DIMENSION), model)
 
     assert result.success
     assert "Converged" in result.status_message
     np.testing.assert_allclose(result.result, minimizer, atol=CONVERGENCE_ABSOLUTE_TOLERANCE)
+
+
+# --------------------------------------------------------------------------------------------------
+def test_trust_region_strategy_is_reusable_across_runs() -> None:
+    rng = np.random.default_rng(4)
+    model = helpers.QuadraticModel(helpers.random_spd_matrix(rng, DIMENSION), rng.random(DIMENSION))
+    optimizer = _trust_region_optimizer(TrustRegionSettings(initial_radius=1e-2))
+
+    first = optimizer.run(np.zeros(DIMENSION), model)
+    second = optimizer.run(np.zeros(DIMENSION), model)
+
+    assert first.num_iterations == second.num_iterations
+    np.testing.assert_array_equal(first.loss_history, second.loss_history)
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("use_trust_region", [False, True])
+def test_gradient_is_evaluated_once_per_accepted_point(use_trust_region: bool) -> None:
+    rng = np.random.default_rng(6)
+    model = helpers.GradientRecordingModel(
+        helpers.random_spd_matrix(rng, DIMENSION), rng.random(DIMENSION)
+    )
+    globalization = (
+        TrustRegionGlobalization()
+        if use_trust_region
+        else LineSearchGlobalization(StrongWolfeLineSearch(StrongWolfeLineSearchSettings()))
+    )
+    optimizer = NewtonCGOptimizer(NewtonCGSettings(gradient_norm_tolerance=1e-8), globalization)
+
+    result = optimizer.run(np.zeros(DIMENSION), model)
+
+    assert result.success
+    # Trust region: one evaluation at the start and one per accepted step. A Wolfe line search
+    # evaluates the gradient at every trial point, the accepted one among them.
+    assert len(model.gradient_points) == model.num_distinct_gradient_points
+    if use_trust_region:
+        assert len(model.gradient_points) == result.num_iterations + 1

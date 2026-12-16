@@ -7,7 +7,6 @@ Classes:
 """
 
 import math
-from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum, auto
 from numbers import Real
@@ -16,13 +15,7 @@ from typing import Annotated
 import numpy as np
 from beartype.vale import Is
 
-type VectorFunction = Callable[
-    [np.ndarray[tuple[int], np.dtype[np.float64]]], np.ndarray[tuple[int], np.dtype[np.float64]]
-]
-type InnerProductFunction = Callable[
-    [np.ndarray[tuple[int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]],
-    float,
-]
+from ls_bayesian.optimization.model import InnerProductFunction, VectorFunction
 
 
 # ==================================================================================================
@@ -42,7 +35,8 @@ class TruncatedCGResult:
 
     Attributes:
         direction (np.ndarray[tuple[int], np.dtype[np.float64]]): Approximate Newton direction
-            $\\mathbf{p}$; a descent direction for the given gradient.
+            $\\mathbf{p}$; the zero vector if the very first direction has non-positive curvature
+            and there is no trust region.
         num_iterations (int): Number of CG iterations performed (Hessian-vector products).
         reason (TruncationReason): Why the iteration stopped.
         residual_norm (float): Norm of the final residual $\\mathbf{H}\\mathbf{p} + \\mathbf{g}$ in
@@ -51,16 +45,14 @@ class TruncatedCGResult:
             $\\mathbf{r} = \\mathbf{H}\\mathbf{p} + \\mathbf{g}$ itself, which gives the value of
             the quadratic model without another Hessian-vector product,
             $(\\mathbf{g}, \\mathbf{p}) + \\frac{1}{2}(\\mathbf{p}, \\mathbf{H}\\mathbf{p}) =
-            \\frac{1}{2}\\{(\\mathbf{g}, \\mathbf{p}) + (\\mathbf{p}, \\mathbf{r})\\}$. `None` if
-            the direction is the steepest-descent fallback $-\\mathbf{g}$ of a solve without trust
-            region, whose residual is not known.
+            \\frac{1}{2}\\{(\\mathbf{g}, \\mathbf{p}) + (\\mathbf{p}, \\mathbf{r})\\}$.
     """
 
     direction: np.ndarray[tuple[int], np.dtype[np.float64]]
     num_iterations: int
     reason: TruncationReason
     residual_norm: float
-    residual: np.ndarray[tuple[int], np.dtype[np.float64]] | None
+    residual: np.ndarray[tuple[int], np.dtype[np.float64]]
 
 
 # ==================================================================================================
@@ -89,8 +81,8 @@ class TruncatedConjugateGradient:
     stops when the residual norm drops below `relative_tolerance` times $\|\mathbf{g}\|$, when the
     iteration cap is reached, or when it meets a direction of non-positive curvature
     $(\mathbf{d}, \mathbf{H}\mathbf{d}) \le 0$. Without a trust region, the last case returns the
-    current iterate, or $-\mathbf{g}$ if that happens in the first iteration, so the result is
-    always a descent direction; the caller globalizes with a line search.
+    current iterate, which is $\mathbf{0}$ if it happens in the first iteration; the caller must
+    then fall back to a direction of its own, e.g. $-\mathbf{g}$.
 
     With a trust-region radius $\Delta$ this is the Steihaug-Toint method (Steihaug, 1983;
     Nocedal & Wright, Algorithm 7.2): as soon as an iterate would leave the region
@@ -144,96 +136,110 @@ class TruncatedConjugateGradient:
         if trust_region_radius is not None and not trust_region_radius > 0.0:
             raise ValueError(f"trust_region_radius must be positive, got {trust_region_radius}.")
         radius_square = None if trust_region_radius is None else float(trust_region_radius) ** 2
+        threshold_square = float(relative_tolerance) ** 2 * max(
+            inner_product(gradient, gradient), 0.0
+        )
 
-        gradient_norm = float(np.sqrt(max(inner_product(gradient, gradient), 0.0)))
-        threshold = float(relative_tolerance) * gradient_norm
         direction = np.zeros_like(gradient)
         residual = gradient.copy()  # r = H p + g with p = 0
         conjugate = -residual
         residual_square = inner_product(residual, residual)
-        residual_norm = float(np.sqrt(max(residual_square, 0.0)))
-        if residual_norm <= threshold:
-            return TruncatedCGResult(
-                direction=-gradient,
-                num_iterations=0,
-                reason=TruncationReason.CONVERGED,
-                residual_norm=residual_norm,
-                residual=None,
-            )
+        num_iterations = 0
 
-        # (p, p), (p, d) and (d, d), tracked only for the trust-region test
-        direction_square = 0.0
-        direction_conjugate = 0.0
-        conjugate_square = residual_square
-        for iteration in range(self._settings.maximum_num_iterations):
+        while True:
+            if residual_square <= threshold_square:
+                reason = TruncationReason.CONVERGED
+                break
+            if num_iterations == self._settings.maximum_num_iterations:
+                reason = TruncationReason.MAXIMUM_ITERATIONS
+                break
+
             hessian_conjugate = hessian_action(conjugate)
+            num_iterations += 1
             curvature = inner_product(conjugate, hessian_conjugate)
-            step = math.nan if curvature <= 0.0 else residual_square / curvature
+            if curvature > 0.0:
+                step_length = residual_square / curvature
+                next_direction = direction + step_length * conjugate
+                if (
+                    radius_square is None
+                    or inner_product(next_direction, next_direction) < radius_square
+                ):
+                    direction = next_direction
+                    residual = residual + step_length * hessian_conjugate
+                    next_residual_square = inner_product(residual, residual)
+                    conjugate = -residual + (next_residual_square / residual_square) * conjugate
+                    residual_square = next_residual_square
+                    continue
+                reason = TruncationReason.TRUST_REGION_BOUNDARY
+            else:
+                reason = TruncationReason.NON_POSITIVE_CURVATURE
 
-            if radius_square is not None and (
-                curvature <= 0.0
-                or direction_square + 2.0 * step * direction_conjugate + step**2 * conjugate_square
-                >= radius_square
-            ):
-                boundary_step = self._boundary_step(
-                    direction_square, direction_conjugate, conjugate_square, radius_square
-                )
-                return TruncatedCGResult(
-                    direction=direction + boundary_step * conjugate,
-                    num_iterations=iteration + 1,
-                    reason=(
-                        TruncationReason.NON_POSITIVE_CURVATURE
-                        if curvature <= 0.0
-                        else TruncationReason.TRUST_REGION_BOUNDARY
-                    ),
-                    residual_norm=residual_norm,
-                    residual=residual + boundary_step * hessian_conjugate,
-                )
-            if curvature <= 0.0:
-                return TruncatedCGResult(
-                    direction=-gradient if iteration == 0 else direction,
-                    num_iterations=iteration + 1,
-                    reason=TruncationReason.NON_POSITIVE_CURVATURE,
-                    residual_norm=residual_norm,
-                    residual=None if iteration == 0 else residual,
-                )
-
-            direction = direction + step * conjugate
-            residual = residual + step * hessian_conjugate
-            next_residual_square = inner_product(residual, residual)
-            residual_norm = float(np.sqrt(max(next_residual_square, 0.0)))
-            if residual_norm <= threshold:
-                return TruncatedCGResult(
-                    direction=direction,
-                    num_iterations=iteration + 1,
-                    reason=TruncationReason.CONVERGED,
-                    residual_norm=residual_norm,
-                    residual=residual,
-                )
-            conjugate = -residual + (next_residual_square / residual_square) * conjugate
-            residual_square = next_residual_square
             if radius_square is not None:
-                direction_square = inner_product(direction, direction)
-                direction_conjugate = inner_product(direction, conjugate)
-                conjugate_square = inner_product(conjugate, conjugate)
+                direction, residual = self._move_to_trust_region_boundary(
+                    direction, residual, conjugate, hessian_conjugate, radius_square, inner_product
+                )
+            break
 
         return TruncatedCGResult(
             direction=direction,
-            num_iterations=self._settings.maximum_num_iterations,
-            reason=TruncationReason.MAXIMUM_ITERATIONS,
-            residual_norm=residual_norm,
+            num_iterations=num_iterations,
+            reason=reason,
+            residual_norm=float(np.sqrt(max(inner_product(residual, residual), 0.0))),
             residual=residual,
         )
 
     # ----------------------------------------------------------------------------------------------
+    @classmethod
+    def _move_to_trust_region_boundary(
+        cls,
+        direction: np.ndarray[tuple[int], np.dtype[np.float64]],
+        residual: np.ndarray[tuple[int], np.dtype[np.float64]],
+        conjugate: np.ndarray[tuple[int], np.dtype[np.float64]],
+        hessian_conjugate: np.ndarray[tuple[int], np.dtype[np.float64]],
+        radius_square: float,
+        inner_product: InnerProductFunction,
+    ) -> tuple[
+        np.ndarray[tuple[int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]
+    ]:
+        r"""Move the iterate along the current conjugate direction onto the trust-region boundary.
+
+        Args:
+            direction (np.ndarray[tuple[int], np.dtype[np.float64]]): Current direction
+                $\mathbf{p}$, with $\|\mathbf{p}\|^2 \le \Delta^2$.
+            residual (np.ndarray[tuple[int], np.dtype[np.float64]]): Current residual
+                $\mathbf{r} = \mathbf{H}\mathbf{p} + \mathbf{g}$.
+            conjugate (np.ndarray[tuple[int], np.dtype[np.float64]]): Current conjugate direction
+                $\mathbf{d}$.
+            hessian_conjugate (np.ndarray[tuple[int], np.dtype[np.float64]]): Its Hessian action
+                $\mathbf{H}\mathbf{d}$.
+            radius_square (float): $\Delta^2$.
+            inner_product (InnerProductFunction): Inner product defining the norm.
+
+        Returns:
+            tuple: $\mathbf{p} + \tau\mathbf{d}$ and $\mathbf{r} + \tau\mathbf{H}\mathbf{d}$, with
+                $\tau$ from `_compute_step_length_to_trust_region_boundary`.
+        """
+        step_length = cls._compute_step_length_to_trust_region_boundary(
+            inner_product(direction, direction),
+            inner_product(direction, conjugate),
+            inner_product(conjugate, conjugate),
+            radius_square,
+        )
+        return direction + step_length * conjugate, residual + step_length * hessian_conjugate
+
+    # ----------------------------------------------------------------------------------------------
     @staticmethod
-    def _boundary_step(
+    def _compute_step_length_to_trust_region_boundary(
         direction_square: float,
         direction_conjugate: float,
         conjugate_square: float,
         radius_square: float,
     ) -> float:
-        r"""Positive root $\tau$ of $\|\mathbf{p} + \tau\mathbf{d}\|^2 = \Delta^2$.
+        r"""Step length $\tau \ge 0$ along $\mathbf{d}$ to the trust-region boundary.
+
+        Starting from the current iterate $\mathbf{p}$, this is the positive root of
+        $\|\mathbf{p} + \tau\mathbf{d}\|^2 = \Delta^2$, i.e. the point where the step leaves the
+        region $\|\mathbf{p}\| \le \Delta$.
 
         Args:
             direction_square (float): $(\mathbf{p}, \mathbf{p})$, at most $\Delta^2$.

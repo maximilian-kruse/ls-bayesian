@@ -6,16 +6,17 @@ from typing import override
 import numpy as np
 import pytest
 
-from ls_bayesian.optimization.algorithms.newton_cg import (
-    NewtonCGOptimizer,
-    NewtonCGSettings,
-    TrustRegionSettings,
-)
-from ls_bayesian.optimization.components.line_search import (
+from ls_bayesian.optimization.algorithms.newton_cg import NewtonCGOptimizer, NewtonCGSettings
+from ls_bayesian.optimization.components.globalization.line_search import (
     ArmijoBacktrackingLineSearch,
     ArmijoBacktrackingLineSearchSettings,
+    LineSearchGlobalization,
     StrongWolfeLineSearch,
     StrongWolfeLineSearchSettings,
+)
+from ls_bayesian.optimization.components.globalization.trust_region import (
+    TrustRegionGlobalization,
+    TrustRegionSettings,
 )
 from tests.optimization import helpers
 
@@ -45,8 +46,10 @@ class _RosenbrockWithHessianModel(helpers.RosenbrockModel):
 
 
 # --------------------------------------------------------------------------------------------------
-def _armijo() -> ArmijoBacktrackingLineSearch:
-    return ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+def _armijo() -> LineSearchGlobalization:
+    return LineSearchGlobalization(
+        ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+    )
 
 
 # ==================================================================================================
@@ -65,7 +68,7 @@ def test_converges_on_rosenbrock_with_armijo_line_search() -> None:
 def test_converges_on_rosenbrock_with_strong_wolfe_line_search() -> None:
     optimizer = NewtonCGOptimizer(
         NewtonCGSettings(maximum_num_iterations=500, gradient_norm_tolerance=1e-8),
-        StrongWolfeLineSearch(StrongWolfeLineSearchSettings()),
+        LineSearchGlobalization(StrongWolfeLineSearch(StrongWolfeLineSearchSettings())),
     )
 
     result = optimizer.run(np.array([-1.2, 1.0, -1.2, 1.0]), _RosenbrockWithHessianModel())
@@ -118,8 +121,8 @@ def test_trust_region_converges_on_rosenbrock() -> None:
         NewtonCGSettings(
             maximum_num_iterations=500,
             gradient_norm_tolerance=1e-8,
-            trust_region=TrustRegionSettings(),
-        )
+        ),
+        TrustRegionGlobalization(),
     )
 
     result = optimizer.run(np.array([-1.2, 1.0, -1.2, 1.0]), _RosenbrockWithHessianModel())
@@ -140,8 +143,8 @@ def test_trust_region_with_small_initial_radius_expands_on_a_quadratic() -> None
             gradient_norm_tolerance=1e-6,
             maximum_forcing_term=1e-6,
             minimum_forcing_term=1e-10,
-            trust_region=TrustRegionSettings(initial_radius=1e-3),
-        )
+        ),
+        TrustRegionGlobalization(TrustRegionSettings(initial_radius=1e-3)),
     )
 
     result = optimizer.run(np.zeros(dim), model)
@@ -164,8 +167,8 @@ def test_trust_region_ill_conditioned_quadratic() -> None:
             gradient_norm_tolerance=1e-4,
             maximum_forcing_term=1e-6,
             minimum_forcing_term=1e-10,
-            trust_region=TrustRegionSettings(),
-        )
+        ),
+        TrustRegionGlobalization(),
     )
 
     result = optimizer.run(np.zeros(dim), model)

@@ -2,6 +2,7 @@
 
 Classes:
     OptimizationResult: Outcome of an optimization run, backend-agnostic.
+    RunOutcome: What a backend's `_run_impl` returns: final iterate and how the run ended.
     OptimizationHistory: Records loss and gradient-norm values as an optimization progresses.
     BaseOptimizer: ABC template-method driver for optimization backends.
 """
@@ -10,7 +11,6 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 
@@ -23,13 +23,11 @@ from ls_bayesian.optimization.model import OptimizationModel
 # iteration, not re-evaluate the model for this purpose.
 type IterationCallback = Callable[[float, float], None]
 
-# Column widths for the progress table logged by `_log_header`/`_log_iteration`. Wide enough to fit
-# the longest header ("Grad. norm") and typical numeric values in scientific notation (e.g.
-# "1.234568e+00") with one space of padding.
-_ITERATION_COLUMN_WIDTH = 10
-_TIME_COLUMN_WIDTH = 12
-_LOSS_COLUMN_WIDTH = 14
-_GRADIENT_NORM_COLUMN_WIDTH = 14
+# Layout of the progress table: iteration, elapsed time, loss and gradient norm. The columns are
+# wide enough for the longest header ("Grad. norm") and for numbers in scientific notation
+# (e.g. "1.234568e+00").
+_HEADER_FORMAT = "{:>10} {:>12} {:>14} {:>14}"
+_ROW_FORMAT = "{:>10d} {:>12.3f} {:>14.6e} {:>14.6e}"
 
 
 # ==================================================================================================
@@ -54,6 +52,28 @@ class OptimizationResult:
     result: np.ndarray[tuple[int], np.dtype[np.float64]]
     loss_history: np.ndarray[tuple[int], np.dtype[np.float64]]
     gradient_norm_history: np.ndarray[tuple[int], np.dtype[np.float64]]
+    num_iterations: int
+    success: bool
+    status_message: str
+
+
+# ==================================================================================================
+@dataclass(frozen=True)
+class RunOutcome:
+    """What `BaseOptimizer._run_impl` returns: the final iterate and how the run ended.
+
+    `BaseOptimizer.run` adds the recorded histories to form the
+    [`OptimizationResult`][ls_bayesian.optimization.optimizer.OptimizationResult].
+
+    Attributes:
+        final_point (np.ndarray[tuple[int], np.dtype[np.float64]]): Minimizer found, or the last
+            accepted iterate if the run did not converge.
+        num_iterations (int): Number of accepted iterations.
+        success (bool): Whether the run converged.
+        status_message (str): Human-readable termination message.
+    """
+
+    final_point: np.ndarray[tuple[int], np.dtype[np.float64]]
     num_iterations: int
     success: bool
     status_message: str
@@ -122,36 +142,21 @@ class OptimizationHistory:
 class BaseOptimizer(ABC):
     """ABC template-method driver for gradient-based optimization backends.
 
-    Subclasses implement [`_run_impl`][ls_bayesian.optimization.optimizer.BaseOptimizer._run_impl]
-    (the actual minimization call) and
-    [`_create_optimization_result`][ls_bayesian.optimization.optimizer.BaseOptimizer._create_optimization_result]
-    (mapping the backend's raw result onto
-    [`OptimizationResult`][ls_bayesian.optimization.optimizer.OptimizationResult]). This base
-    class owns everything that is common across backends: input validation, progress
-    instrumentation via
-    [`OptimizationHistory`][ls_bayesian.optimization.optimizer.OptimizationHistory],
-    iteration-by-iteration reporting via `_log_header`/`_log_iteration`, and final-outcome
-    reporting via `_log_final_outcome` (`info` on convergence, `warning` otherwise), all to an
-    optional [`BaseLogger`][ls_bayesian.common.logging.BaseLogger]. `_run_impl` receives the model
-    unwrapped: evaluating `model.evaluate_cost`/`evaluate_gradient` never records anything.
-    Instead, `_run_impl` must call the `IterationCallback` it is given exactly once per accepted
-    iteration, with the loss and gradient norm at the new iterate (typically values it already
-    computed as part of the iteration, not obtained by evaluating the model again). `run` binds
-    that callback to a closure which records both values into the history and logs the
-    iteration.
+    Subclasses implement [`_run_impl`][ls_bayesian.optimization.optimizer.BaseOptimizer._run_impl],
+    the actual minimization, returning a
+    [`RunOutcome`][ls_bayesian.optimization.optimizer.RunOutcome]. This base class owns everything
+    that is common across backends: input validation, recording of the loss and gradient-norm
+    histories into the
+    [`OptimizationResult`][ls_bayesian.optimization.optimizer.OptimizationResult], and the optional
+    reporting to a [`BaseLogger`][ls_bayesian.common.logging.BaseLogger] (one row per iteration,
+    the final outcome as `info` on convergence and `warning` otherwise). `_run_impl` must call the
+    `IterationCallback` it is given exactly once per accepted iteration, with the loss and
+    gradient norm at the new iterate (values it already computed, not obtained by evaluating the
+    model again).
 
     Methods:
         run: Run the optimizer from an initial guess.
-
-    Attributes:
-        requires_hessian (bool): Whether this backend requires a model with Hessian-vector
-            products. Informational only: `OptimizationModel.evaluate_hessian_vector_product` is
-            always callable, and raises `NotImplementedError` itself if a model does not support
-            it, so subclasses needing it do not have to check this flag before calling it.
-            Subclasses override the default. Defaults to `False`.
     """
-
-    requires_hessian: bool = False
 
     # ----------------------------------------------------------------------------------------------
     def __init__(self, logger: BaseLogger | None = None) -> None:
@@ -202,8 +207,15 @@ class BaseOptimizer(ABC):
             elapsed_time_seconds = time.monotonic() - start_time
             self._log_iteration(iteration_count, elapsed_time_seconds, loss, gradient_norm)
 
-        raw_result = self._run_impl(initial_guess, model, callback)
-        result = self._create_optimization_result(raw_result, history)
+        outcome = self._run_impl(initial_guess, model, callback)
+        result = OptimizationResult(
+            result=outcome.final_point,
+            loss_history=history.loss_history,
+            gradient_norm_history=history.gradient_norm_history,
+            num_iterations=outcome.num_iterations,
+            success=outcome.success,
+            status_message=outcome.status_message,
+        )
         self._log_final_outcome(result)
         return result
 
@@ -214,8 +226,8 @@ class BaseOptimizer(ABC):
         initial_guess: np.ndarray[tuple[int], np.dtype[np.float64]],
         model: OptimizationModel,
         callback: IterationCallback,
-    ) -> Any:
-        """Run the backend-specific minimization, returning its raw, backend-specific result.
+    ) -> RunOutcome:
+        """Run the backend-specific minimization.
 
         Args:
             initial_guess (np.ndarray[tuple[int], np.dtype[np.float64]]): Starting point.
@@ -223,26 +235,10 @@ class BaseOptimizer(ABC):
                 `evaluate_cost`/`evaluate_gradient` never records anything by itself.
             callback (IterationCallback): Callback to invoke exactly once per accepted iteration,
                 as `callback(loss, gradient_norm)`; records both values into the run's history and
-                logs progress. Implementations must pass values already computed as part of the
-                iteration rather than evaluating the model again for this purpose.
+                logs progress.
 
         Returns:
-            Any: Backend-specific raw result, consumed by `_create_optimization_result`.
-        """
-
-    # ----------------------------------------------------------------------------------------------
-    @abstractmethod
-    def _create_optimization_result(
-        self, raw_result: Any, history: OptimizationHistory
-    ) -> OptimizationResult:
-        """Map the backend's raw result and the recorded history onto `OptimizationResult`.
-
-        Args:
-            raw_result (Any): Backend-specific raw result, as returned by `_run_impl`.
-            history (OptimizationHistory): History recorded during the run.
-
-        Returns:
-            OptimizationResult: Outcome of the optimization run.
+            RunOutcome: Final iterate and how the run ended.
         """
 
     # ----------------------------------------------------------------------------------------------
@@ -268,12 +264,7 @@ class BaseOptimizer(ABC):
         """
         if self._logger is None:
             return
-        header = (
-            f"{'Iteration':>{_ITERATION_COLUMN_WIDTH}} "
-            f"{'Time [s]':>{_TIME_COLUMN_WIDTH}} "
-            f"{'Loss':>{_LOSS_COLUMN_WIDTH}} "
-            f"{'Grad. norm':>{_GRADIENT_NORM_COLUMN_WIDTH}}"
-        )
+        header = _HEADER_FORMAT.format("Iteration", "Time [s]", "Loss", "Grad. norm")
         self._logger.info(header)
         self._logger.info("-" * len(header))
 
@@ -297,12 +288,7 @@ class BaseOptimizer(ABC):
         """
         if self._logger is None:
             return
-        row = (
-            f"{iteration:>{_ITERATION_COLUMN_WIDTH}d} "
-            f"{elapsed_time_seconds:>{_TIME_COLUMN_WIDTH}.3f} "
-            f"{loss:>{_LOSS_COLUMN_WIDTH}.6e} "
-            f"{gradient_norm:>{_GRADIENT_NORM_COLUMN_WIDTH}.6e}"
-        )
+        row = _ROW_FORMAT.format(iteration, elapsed_time_seconds, loss, gradient_norm)
         self._logger.info(row)
 
     # ----------------------------------------------------------------------------------------------

@@ -1,4 +1,9 @@
-r"""Step-size selection strategies for metric-generic optimization backends.
+r"""Step-size selection by line search, and globalization of a step by it.
+
+The line searches select a step size along a direction by a condition on the one-dimensional loss
+$\phi(\tau)$. `LineSearchGlobalization` adapts any of them to the
+[`GlobalizationStrategy`][ls_bayesian.optimization.components.globalization.generic.GlobalizationStrategy]
+interface.
 
 Classes:
     LineSearchProblem: A line search's one-dimensional view of the objective along a search
@@ -6,17 +11,17 @@ Classes:
     LineSearchResult: Outcome of a line search: the accepted step size and the loss already
         evaluated at the resulting point.
     LineSearchStrategy: ABC interface for step-size selection strategies.
+    LineSearchGlobalization: Step-size selection along the proposed direction by a line search.
     ArmijoBacktrackingLineSearchSettings: Settings for `ArmijoBacktrackingLineSearch`.
     ArmijoBacktrackingLineSearch: Backtracking line search on the Armijo sufficient-decrease
         condition.
     StrongWolfeLineSearchSettings: Settings for `StrongWolfeLineSearch`.
-    StrongWolfeLineSearch: Strong-Wolfe line search via bracketing and zoom.
     _BracketEndpoint: Step size with the loss and directional derivative there (internal).
+    StrongWolfeLineSearch: Strong-Wolfe line search via bracketing and zoom.
 """
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable
 from dataclasses import dataclass
 from numbers import Real
 from typing import Annotated, override
@@ -25,15 +30,13 @@ import numpy as np
 from beartype.vale import Is
 
 from ls_bayesian.common.logging import BaseLogger
-
-type LossFunction = Callable[[np.ndarray[tuple[int], np.dtype[np.float64]]], float]
-type GradientFunction = Callable[
-    [np.ndarray[tuple[int], np.dtype[np.float64]]], np.ndarray[tuple[int], np.dtype[np.float64]]
-]
-type InnerProductFunction = Callable[
-    [np.ndarray[tuple[int], np.dtype[np.float64]], np.ndarray[tuple[int], np.dtype[np.float64]]],
-    float,
-]
+from ls_bayesian.optimization.components.globalization.generic import (
+    GlobalizationResult,
+    StepOutcome,
+    StepProposal,
+    StepSizeGlobalizationStrategy,
+)
+from ls_bayesian.optimization.model import InnerProductFunction, LossFunction, VectorFunction
 
 
 # ==================================================================================================
@@ -56,7 +59,7 @@ class LineSearchProblem:
             $\mathbf{g}_k = \nabla I(\mathbf{m}_k)$ at `current_point`, so strategies need not
             re-evaluate it.
         loss_function (LossFunction): Callable evaluating the loss at a point.
-        gradient_function (GradientFunction): Callable evaluating the gradient $\nabla I$ at a
+        gradient_function (VectorFunction): Callable evaluating the gradient $\nabla I$ at a
             point.
         inner_product (InnerProductFunction): Inner product $(\cdot, \cdot)$ in which the
             search direction was computed.
@@ -67,7 +70,7 @@ class LineSearchProblem:
     current_loss: float
     current_gradient: np.ndarray[tuple[int], np.dtype[np.float64]]
     loss_function: LossFunction
-    gradient_function: GradientFunction
+    gradient_function: VectorFunction
     inner_product: InnerProductFunction
 
     # ----------------------------------------------------------------------------------------------
@@ -90,17 +93,17 @@ class LineSearchProblem:
         return self.loss_function(self.current_point + step_size * self.search_direction)
 
     # ----------------------------------------------------------------------------------------------
-    def evaluate_directional_derivative(self, step_size: float) -> float:
-        r"""Evaluate $\phi'(\tau) = (\nabla I(\mathbf{m}_k + \tau\mathbf{p}_k), \mathbf{p}_k)$.
+    def evaluate_gradient(self, step_size: float) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
+        r"""Evaluate $\nabla I(\mathbf{m}_k + \tau\mathbf{p}_k)$.
 
         Args:
             step_size (float): Step size $\tau$.
 
         Returns:
-            float: Directional derivative at the point reached with `step_size`.
+            np.ndarray[tuple[int], np.dtype[np.float64]]: Gradient at the point reached with
+                `step_size`.
         """
-        gradient = self.gradient_function(self.current_point + step_size * self.search_direction)
-        return self.inner_product(gradient, self.search_direction)
+        return self.gradient_function(self.current_point + step_size * self.search_direction)
 
     # ----------------------------------------------------------------------------------------------
     def create_failed_result(self) -> LineSearchResult:
@@ -127,11 +130,16 @@ class LineSearchResult:
         step_size (float): Accepted step size $\tau$, or `nan` on failure.
         loss (float): Loss at $\mathbf{m}_k + \tau\mathbf{p}_k$ (the current loss on failure).
         success (bool): Whether an acceptable step size was found.
+        gradient (np.ndarray[tuple[int], np.dtype[np.float64]] | None): Gradient at
+            $\mathbf{m}_k + \tau\mathbf{p}_k$ if the search evaluated it (as the Wolfe conditions
+            require), so the caller does not evaluate it again. `None` if it did not, and on
+            failure.
     """
 
     step_size: float
     loss: float
     success: bool
+    gradient: np.ndarray[tuple[int], np.dtype[np.float64]] | None = None
 
 
 # ==================================================================================================
@@ -159,6 +167,61 @@ class LineSearchStrategy(ABC):
                 point, or a result with `success=False` if no acceptable step size was found.
                 Implementations never raise for this reason.
         """
+
+
+# ==================================================================================================
+class LineSearchGlobalization(StepSizeGlobalizationStrategy):
+    """Globalization by a line search along the proposed direction.
+
+    Fails if the line search finds no acceptable step size.
+
+    Attributes:
+        name (str): `"Line search"`.
+    """
+
+    name = "Line search"
+
+    # ----------------------------------------------------------------------------------------------
+    def __init__(self, line_search: LineSearchStrategy) -> None:
+        """Initialize the strategy.
+
+        Args:
+            line_search (LineSearchStrategy): Step-size selection strategy.
+        """
+        self._line_search = line_search
+
+    # ----------------------------------------------------------------------------------------------
+    @override
+    def take_step(self, step: StepProposal) -> GlobalizationResult:
+        model = step.model
+        line_search_result = self._line_search.find_step_size(
+            LineSearchProblem(
+                current_point=step.current_point,
+                search_direction=step.search_direction,
+                current_loss=step.current_loss,
+                current_gradient=step.current_gradient,
+                loss_function=model.evaluate_cost,
+                gradient_function=model.evaluate_gradient,
+                inner_product=model.evaluate_inner_product,
+            )
+        )
+        if not line_search_result.success:
+            return GlobalizationResult(StepOutcome.FAILED, "line search found no acceptable step")
+        step_size = line_search_result.step_size
+        detail = f"step size {step_size:.3e}"
+        if not math.isnan(step.predicted_reduction):
+            detail += f", predicted decrease {step.predicted_reduction:.3e}"
+        next_point = step.current_point + step_size * step.search_direction
+        next_gradient = line_search_result.gradient
+        if next_gradient is None:
+            next_gradient = model.evaluate_gradient(next_point)
+        return GlobalizationResult(
+            StepOutcome.ACCEPTED,
+            detail,
+            next_point=next_point,
+            next_loss=line_search_result.loss,
+            next_gradient=next_gradient,
+        )
 
 
 # ==================================================================================================
@@ -320,11 +383,12 @@ class StrongWolfeLineSearchSettings:
 # ==================================================================================================
 @dataclass(frozen=True)
 class _BracketEndpoint:
-    r"""Step size $\tau$ with the loss $\phi(\tau)$ and directional derivative $\phi'(\tau)$
-    there: one endpoint of a strong-Wolfe bracket."""
+    r"""Step size $\tau$ with the loss $\phi(\tau)$, the gradient and the directional derivative
+    $\phi'(\tau)$ there: one endpoint of a strong-Wolfe bracket."""
 
     step_size: float
     loss: float
+    gradient: np.ndarray[tuple[int], np.dtype[np.float64]]
     directional_derivative: float
 
 
@@ -402,15 +466,13 @@ class StrongWolfeLineSearch(LineSearchStrategy):
             return problem.create_failed_result()
 
         settings = self._settings
-        previous = _BracketEndpoint(0.0, problem.current_loss, directional_derivative)
+        previous = _BracketEndpoint(
+            0.0, problem.current_loss, problem.current_gradient, directional_derivative
+        )
         step_size = settings.initial_step_size
 
         for bracketing_iteration in range(settings.max_bracketing_iterations):
-            trial = _BracketEndpoint(
-                step_size,
-                problem.evaluate_loss(step_size),
-                problem.evaluate_directional_derivative(step_size),
-            )
+            trial = self._evaluate_endpoint(problem, step_size)
             sufficient_decrease_holds = trial.loss <= problem.current_loss + (
                 settings.sufficient_decrease_constant * step_size * directional_derivative
             )
@@ -418,16 +480,22 @@ class StrongWolfeLineSearch(LineSearchStrategy):
             if not sufficient_decrease_holds or (
                 bracketing_iteration > 0 and trial.loss >= previous.loss
             ):
-                self._log_debug_bracketing_rejection(bracketing_iteration, step_size, trial.loss)
+                self._log_debug_trial_rejection(
+                    "Bracketing", bracketing_iteration, step_size, trial.loss
+                )
                 return self._zoom(problem, endpoint_lo=previous, endpoint_hi=trial)
 
             if abs(trial.directional_derivative) <= settings.curvature_constant * abs(
                 directional_derivative
             ):
-                return LineSearchResult(step_size=step_size, loss=trial.loss, success=True)
+                return LineSearchResult(
+                    step_size=step_size, loss=trial.loss, success=True, gradient=trial.gradient
+                )
 
             if trial.directional_derivative >= 0.0:
-                self._log_debug_bracketing_rejection(bracketing_iteration, step_size, trial.loss)
+                self._log_debug_trial_rejection(
+                    "Bracketing", bracketing_iteration, step_size, trial.loss
+                )
                 return self._zoom(problem, endpoint_lo=trial, endpoint_hi=previous)
 
             previous = trial
@@ -473,24 +541,25 @@ class StrongWolfeLineSearch(LineSearchStrategy):
                 return problem.create_failed_result()
 
             trial_step_size = self._interpolate(endpoint_lo, endpoint_hi)
-            trial = _BracketEndpoint(
-                trial_step_size,
-                problem.evaluate_loss(trial_step_size),
-                problem.evaluate_directional_derivative(trial_step_size),
-            )
+            trial = self._evaluate_endpoint(problem, trial_step_size)
 
             sufficient_decrease_holds = trial.loss <= problem.current_loss + (
                 settings.sufficient_decrease_constant * trial_step_size * directional_derivative
             )
             if not sufficient_decrease_holds or trial.loss >= endpoint_lo.loss:
-                self._log_debug_zoom_rejection(zoom_iteration, trial_step_size, trial.loss)
+                self._log_debug_trial_rejection("Zoom", zoom_iteration, trial_step_size, trial.loss)
                 endpoint_hi = trial
                 continue
 
             if abs(trial.directional_derivative) <= settings.curvature_constant * abs(
                 directional_derivative
             ):
-                return LineSearchResult(step_size=trial_step_size, loss=trial.loss, success=True)
+                return LineSearchResult(
+                    step_size=trial_step_size,
+                    loss=trial.loss,
+                    success=True,
+                    gradient=trial.gradient,
+                )
 
             if (
                 trial.directional_derivative * (endpoint_hi.step_size - endpoint_lo.step_size)
@@ -498,7 +567,7 @@ class StrongWolfeLineSearch(LineSearchStrategy):
             ):
                 endpoint_hi = endpoint_lo
             endpoint_lo = trial
-            self._log_debug_zoom_rejection(zoom_iteration, trial_step_size, trial.loss)
+            self._log_debug_trial_rejection("Zoom", zoom_iteration, trial_step_size, trial.loss)
 
         message = (
             "Strong-Wolfe line search's zoom phase did not find an acceptable step size within "
@@ -506,6 +575,21 @@ class StrongWolfeLineSearch(LineSearchStrategy):
         )
         self._log_warning(message)
         return problem.create_failed_result()
+
+    # ----------------------------------------------------------------------------------------------
+    @staticmethod
+    def _evaluate_endpoint(problem: LineSearchProblem, step_size: float) -> _BracketEndpoint:
+        r"""Evaluate the loss, the gradient and the directional derivative at a trial step size.
+
+        The gradient is kept, as the accepted step's gradient is handed back in the result.
+        """
+        gradient = problem.evaluate_gradient(step_size)
+        return _BracketEndpoint(
+            step_size,
+            problem.evaluate_loss(step_size),
+            gradient,
+            problem.inner_product(gradient, problem.search_direction),
+        )
 
     # ----------------------------------------------------------------------------------------------
     def _interpolate(self, endpoint_lo: _BracketEndpoint, endpoint_hi: _BracketEndpoint) -> float:
@@ -543,22 +627,14 @@ class StrongWolfeLineSearch(LineSearchStrategy):
         return trial_step_size
 
     # ----------------------------------------------------------------------------------------------
-    def _log_debug_bracketing_rejection(
-        self, iteration: int, step_size: float, loss: float
+    def _log_debug_trial_rejection(
+        self, phase: str, iteration: int, step_size: float, loss: float
     ) -> None:
-        """Log a rejected bracketing-phase trial step, if a logger is attached."""
+        """Log a rejected trial step of the given phase, if a logger is attached."""
         if self._logger is not None:
             self._logger.debug(
-                f"Bracketing iteration {iteration}: step size {step_size:.3e} rejected "
+                f"{phase} iteration {iteration}: step size {step_size:.3e} rejected "
                 f"(loss {loss:.6e})."
-            )
-
-    # ----------------------------------------------------------------------------------------------
-    def _log_debug_zoom_rejection(self, iteration: int, step_size: float, loss: float) -> None:
-        """Log a rejected zoom-phase trial step, if a logger is attached."""
-        if self._logger is not None:
-            self._logger.debug(
-                f"Zoom iteration {iteration}: step size {step_size:.3e} rejected (loss {loss:.6e})."
             )
 
     # ----------------------------------------------------------------------------------------------

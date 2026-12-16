@@ -15,9 +15,10 @@ from ls_bayesian.optimization.components.cautious_update import (
     CautiousUpdateSettings,
     CautiousUpdateStrategy,
 )
-from ls_bayesian.optimization.components.line_search import (
+from ls_bayesian.optimization.components.globalization.line_search import (
     ArmijoBacktrackingLineSearch,
     ArmijoBacktrackingLineSearchSettings,
+    LineSearchGlobalization,
     StrongWolfeLineSearch,
     StrongWolfeLineSearchSettings,
 )
@@ -35,7 +36,9 @@ CONVERGENCE_ABSOLUTE_TOLERANCE = 1e-3
 def _default_optimizer(settings: CustomLBFGSSettings | None = None) -> CustomLBFGSOptimizer:
     return CustomLBFGSOptimizer(
         settings or CustomLBFGSSettings(),
-        ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings()),
+        LineSearchGlobalization(
+            ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+        ),
         CautiousUpdateStrategy(CautiousUpdateSettings()),
         BarzilaiBorweinSeedScaling(BarzilaiBorweinSeedScalingSettings()),
     )
@@ -44,7 +47,7 @@ def _default_optimizer(settings: CustomLBFGSSettings | None = None) -> CustomLBF
 def _strong_wolfe_optimizer(settings: CustomLBFGSSettings | None = None) -> CustomLBFGSOptimizer:
     return CustomLBFGSOptimizer(
         settings or CustomLBFGSSettings(),
-        StrongWolfeLineSearch(StrongWolfeLineSearchSettings()),
+        LineSearchGlobalization(StrongWolfeLineSearch(StrongWolfeLineSearchSettings())),
         CautiousUpdateStrategy(CautiousUpdateSettings()),
         BarzilaiBorweinSeedScaling(BarzilaiBorweinSeedScalingSettings()),
     )
@@ -146,7 +149,9 @@ def test_raises_on_non_positive_curvature_pair_accepted_by_a_permissive_strategy
     letting `1.0 / (s, y)` raise `ZeroDivisionError`."""
     optimizer = CustomLBFGSOptimizer(
         CustomLBFGSSettings(),
-        ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings()),
+        LineSearchGlobalization(
+            ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+        ),
         AlwaysAcceptStrategy(),
         BarzilaiBorweinSeedScaling(BarzilaiBorweinSeedScalingSettings()),
     )
@@ -164,9 +169,11 @@ def test_line_search_failure_returns_last_accepted_iterate_without_success() -> 
     num_successful_iterations = 2
     optimizer = CustomLBFGSOptimizer(
         CustomLBFGSSettings(maximum_num_iterations=100, gradient_norm_tolerance=1e-12),
-        helpers.FailingAfterLineSearch(
-            ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings()),
-            num_successful_calls=num_successful_iterations,
+        LineSearchGlobalization(
+            helpers.FailingAfterLineSearch(
+                ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings()),
+                num_successful_calls=num_successful_iterations,
+            )
         ),
         CautiousUpdateStrategy(CautiousUpdateSettings()),
         BarzilaiBorweinSeedScaling(BarzilaiBorweinSeedScalingSettings()),

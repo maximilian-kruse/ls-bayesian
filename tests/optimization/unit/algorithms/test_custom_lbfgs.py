@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 
 from ls_bayesian.optimization.algorithms.custom_lbfgs import (
     CorrectionPairStore,
@@ -10,10 +11,14 @@ from ls_bayesian.optimization.components.cautious_update import (
     CautiousUpdateSettings,
     CautiousUpdateStrategy,
 )
-from ls_bayesian.optimization.components.line_search import (
+from ls_bayesian.optimization.components.globalization.line_search import (
     ArmijoBacktrackingLineSearch,
     ArmijoBacktrackingLineSearchSettings,
+    LineSearchGlobalization,
+    StrongWolfeLineSearch,
+    StrongWolfeLineSearchSettings,
 )
+from ls_bayesian.optimization.components.globalization.trust_region import TrustRegionGlobalization
 from ls_bayesian.optimization.components.seed_scaling import (
     BarzilaiBorweinSeedScaling,
     BarzilaiBorweinSeedScalingSettings,
@@ -26,7 +31,9 @@ pytestmark = pytest.mark.unit
 def _default_optimizer(settings: CustomLBFGSSettings | None = None) -> CustomLBFGSOptimizer:
     return CustomLBFGSOptimizer(
         settings or CustomLBFGSSettings(),
-        ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings()),
+        LineSearchGlobalization(
+            ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings())
+        ),
         CautiousUpdateStrategy(CautiousUpdateSettings()),
         BarzilaiBorweinSeedScaling(BarzilaiBorweinSeedScalingSettings()),
     )
@@ -96,3 +103,30 @@ def test_two_loop_recursion_matches_closed_form_bfgs_update_with_one_pair() -> N
     ) + inner_product_reciprocal * np.outer(state_difference, state_difference)
     expected_direction = -(updated_inverse_hessian @ gradient)
     np.testing.assert_allclose(direction, expected_direction)
+
+
+# --------------------------------------------------------------------------------------------------
+def test_trust_region_globalization_is_not_accepted() -> None:
+    with pytest.raises(BeartypeCallHintViolation):
+        CustomLBFGSOptimizer(
+            CustomLBFGSSettings(),
+            TrustRegionGlobalization(),  # type: ignore[arg-type]
+            CautiousUpdateStrategy(CautiousUpdateSettings()),
+            BarzilaiBorweinSeedScaling(BarzilaiBorweinSeedScalingSettings()),
+        )
+
+
+# --------------------------------------------------------------------------------------------------
+def test_gradient_is_not_evaluated_twice_at_an_accepted_point() -> None:
+    rng = np.random.default_rng(5)
+    model = helpers.GradientRecordingModel(helpers.random_spd_matrix(rng, 6), rng.random(6))
+    optimizer = CustomLBFGSOptimizer(
+        CustomLBFGSSettings(gradient_norm_tolerance=1e-8),
+        LineSearchGlobalization(StrongWolfeLineSearch(StrongWolfeLineSearchSettings())),
+        CautiousUpdateStrategy(CautiousUpdateSettings()),
+        BarzilaiBorweinSeedScaling(BarzilaiBorweinSeedScalingSettings()),
+    )
+
+    optimizer.run(np.zeros(6), model)
+
+    assert len(model.gradient_points) == model.num_distinct_gradient_points

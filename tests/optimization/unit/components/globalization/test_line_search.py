@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from ls_bayesian.optimization.components.line_search import (
+from ls_bayesian.optimization.components.globalization.line_search import (
     ArmijoBacktrackingLineSearch,
     ArmijoBacktrackingLineSearchSettings,
     LineSearchProblem,
@@ -370,3 +370,50 @@ def test_strong_wolfe_step_avoids_the_degenerate_gamma_armijo_accepts() -> None:
     default_gamma_max = BarzilaiBorweinSeedScalingSettings().gamma_max
     assert armijo_gamma > default_gamma_max, "test setup must reproduce the original blow-up"
     assert wolfe_gamma < default_gamma_max
+
+
+# ==================================================================================================
+# Gradient at the accepted point
+# ==================================================================================================
+def test_strong_wolfe_returns_the_gradient_at_the_accepted_point() -> None:
+    model = helpers.QuadraticModel(np.diag([1.0, 4.0]), minimizer=np.zeros(2))
+    current_point = np.array([1.0, 1.0])
+    gradient = model.evaluate_gradient(current_point)
+
+    result = StrongWolfeLineSearch(StrongWolfeLineSearchSettings()).find_step_size(
+        LineSearchProblem(
+            current_point=current_point,
+            search_direction=-gradient,
+            current_loss=model.evaluate_cost(current_point),
+            current_gradient=gradient,
+            loss_function=model.evaluate_cost,
+            gradient_function=model.evaluate_gradient,
+            inner_product=model.evaluate_inner_product,
+        )
+    )
+
+    assert result.success
+    assert result.gradient is not None
+    np.testing.assert_allclose(
+        result.gradient, model.evaluate_gradient(current_point - result.step_size * gradient)
+    )
+
+
+# --------------------------------------------------------------------------------------------------
+def test_armijo_does_not_evaluate_the_gradient() -> None:
+    current_point = np.array([1.0, 1.0])
+
+    result = ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings()).find_step_size(
+        LineSearchProblem(
+            current_point=current_point,
+            search_direction=-current_point,
+            current_loss=_quadratic_loss(current_point),
+            current_gradient=current_point,
+            loss_function=_quadratic_loss,
+            gradient_function=_quadratic_gradient,
+            inner_product=_euclidean_inner_product,
+        )
+    )
+
+    assert result.success
+    assert result.gradient is None

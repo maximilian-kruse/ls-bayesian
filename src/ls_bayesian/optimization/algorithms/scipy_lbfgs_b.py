@@ -18,8 +18,7 @@ from ls_bayesian.optimization.model import OptimizationModel
 from ls_bayesian.optimization.optimizer import (
     BaseOptimizer,
     IterationCallback,
-    OptimizationHistory,
-    OptimizationResult,
+    RunOutcome,
 )
 
 
@@ -59,12 +58,7 @@ class ScipyLBFGSBOptimizer(BaseOptimizer):
     requiring a custom inner product (e.g. a Cameron-Martin metric induced by a Bayesian prior),
     use a metric-generic backend instead; scipy's L-BFGS-B cannot be parameterized by a custom
     inner product.
-
-    Attributes:
-        requires_hessian (bool): Always `False`, L-BFGS-B does not use Hessian information.
     """
-
-    requires_hessian: bool = False
 
     # ----------------------------------------------------------------------------------------------
     def __init__(self, settings: ScipyLBFGSBSettings, logger: BaseLogger | None = None) -> None:
@@ -85,7 +79,7 @@ class ScipyLBFGSBOptimizer(BaseOptimizer):
         initial_guess: np.ndarray[tuple[int], np.dtype[np.float64]],
         model: OptimizationModel,
         callback: IterationCallback,
-    ) -> spo.OptimizeResult:
+    ) -> RunOutcome:
         """Call `scipy.optimize.minimize(method="L-BFGS-B")`.
 
         `model.evaluate_hessian_vector_product` and `model.evaluate_inner_product` are never
@@ -122,7 +116,7 @@ class ScipyLBFGSBOptimizer(BaseOptimizer):
         def report_iteration(intermediate_result: spo.OptimizeResult) -> None:
             callback(float(intermediate_result.fun), latest_gradient_norm)
 
-        return spo.minimize(
+        raw_result = spo.minimize(
             fun=model.evaluate_cost,
             x0=initial_guess,
             jac=evaluate_gradient_and_cache_norm,
@@ -130,18 +124,8 @@ class ScipyLBFGSBOptimizer(BaseOptimizer):
             callback=report_iteration,
             options=options,
         )
-
-    # ----------------------------------------------------------------------------------------------
-    @override
-    def _create_optimization_result(
-        self, raw_result: spo.OptimizeResult, history: OptimizationHistory
-    ) -> OptimizationResult:
-        """Map `scipy.optimize.OptimizeResult` and the recorded history onto
-        `OptimizationResult`."""
-        return OptimizationResult(
-            result=np.asarray(raw_result.x, dtype=np.float64),
-            loss_history=history.loss_history,
-            gradient_norm_history=history.gradient_norm_history,
+        return RunOutcome(
+            final_point=np.asarray(raw_result.x, dtype=np.float64),
             num_iterations=int(raw_result.nit),
             success=bool(raw_result.success),
             status_message=str(raw_result.message),
