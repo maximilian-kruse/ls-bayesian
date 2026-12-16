@@ -5,15 +5,13 @@ import numpy as np
 import pytest
 
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
-from ls_bayesian.mcmc.algorithms.hmc import HMCAlgorithm
-from ls_bayesian.mcmc.algorithms.mala import MALAAlgorithm
-from ls_bayesian.mcmc.algorithms.pcn import PCNAlgorithm
+from ls_bayesian.mcmc.diagnostics import compute_effective_sample_size
 from tests.mcmc import helpers
 
 pytestmark = pytest.mark.integration
 
 _NUM_STANDARD_ERRORS = 4  # ~3e-5 one-sided false-failure rate per coordinate under the CLT normal
-# approximation implied by each case's assumed integrated autocorrelation time, for its fixed seeds.
+# approximation, with the effective sample size estimated from the chain itself.
 _BURN_IN = 1000
 _NUM_SAMPLES = 8000
 
@@ -25,33 +23,6 @@ _REGRESSION_RELATIVE_TOLERANCE = 1e-6
 
 
 # ==================================================================================================
-def _build_pcn(setup: helpers.QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
-    return PCNAlgorithm(setup.to_model(), step_width)
-
-
-# --------------------------------------------------------------------------------------------------
-def _build_mala(setup: helpers.QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
-    return MALAAlgorithm(setup.to_model(), step_width)
-
-
-# --------------------------------------------------------------------------------------------------
-def _build_pmala(setup: helpers.QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
-    return MALAAlgorithm(
-        setup.to_model(),
-        step_width,
-        helpers.dense_preconditioner(setup.reference.covariance_matrix),
-    )
-
-
-# --------------------------------------------------------------------------------------------------
-def _build_hmc(setup: helpers.QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
-    return HMCAlgorithm(
-        setup.to_model(),
-        step_width,
-        num_steps=5,
-        preconditioner=setup.reference,
-        jitter=0.2,
-    )
 
 
 # ==================================================================================================
@@ -61,14 +32,12 @@ class _ChainCase:
 
     Attributes:
         setup_seed (int): Seed for the random quadratic-Gaussian target/reference problem.
+        reference_mean_scale (float): Scale of the reference mean, see
+            `helpers.create_quadratic_gaussian_setup`.
         rng_seed (int): Seed for the chain's own random number generator.
         step_width (float): Algorithm step size.
         build_algorithm (Callable[[helpers.QuadraticGaussianSetup, float], MCMCAlgorithm]):
             Constructs the algorithm from the problem setup and `step_width`.
-        assumed_integrated_autocorrelation_time (float): See
-            `_assert_chain_recovers_analytic_posterior_moments`. A deliberately conservative round
-            number above a lag-1-autocorrelation-based estimate at this `step_width` on this fixed
-            problem.
         reference_values (dict[str, float]): Recorded from a passing run, already validated against
             the analytic posterior by `_assert_chain_recovers_analytic_posterior_moments`. Update
             these only after confirming, and explaining in the commit message, why the chain's
@@ -76,10 +45,10 @@ class _ChainCase:
     """
 
     setup_seed: int
+    reference_mean_scale: float
     rng_seed: int
     step_width: float
     build_algorithm: Callable[[helpers.QuadraticGaussianSetup, float], MCMCAlgorithm]
-    assumed_integrated_autocorrelation_time: float
     reference_values: dict[str, float]
 
 
@@ -89,10 +58,10 @@ class _ChainCase:
 _CHAIN_CASES = {
     "pcn": _ChainCase(
         setup_seed=120,
+        reference_mean_scale=0.0,
         rng_seed=121,
         step_width=0.1,
-        build_algorithm=_build_pcn,
-        assumed_integrated_autocorrelation_time=65,
+        build_algorithm=helpers.build_pcn,
         reference_values={
             "acceptance_rate": 0.50225,
             "mean_error_norm": 0.1271942764027872,
@@ -101,10 +70,10 @@ _CHAIN_CASES = {
     ),
     "mala": _ChainCase(
         setup_seed=130,
+        reference_mean_scale=0.0,
         rng_seed=131,
         step_width=0.01,
-        build_algorithm=_build_mala,
-        assumed_integrated_autocorrelation_time=20,
+        build_algorithm=helpers.build_mala,
         reference_values={
             "acceptance_rate": 0.73075,
             "mean_error_norm": 0.029759357510185536,
@@ -113,10 +82,10 @@ _CHAIN_CASES = {
     ),
     "pmala": _ChainCase(
         setup_seed=110,
+        reference_mean_scale=0.0,
         rng_seed=111,
         step_width=0.01,
-        build_algorithm=_build_pmala,
-        assumed_integrated_autocorrelation_time=20,
+        build_algorithm=helpers.build_pmala,
         reference_values={
             "acceptance_rate": 0.563875,
             "mean_error_norm": 0.112988818742305,
@@ -125,14 +94,62 @@ _CHAIN_CASES = {
     ),
     "hmc": _ChainCase(
         setup_seed=140,
+        reference_mean_scale=0.0,
         rng_seed=141,
         step_width=0.08,
-        build_algorithm=_build_hmc,
-        assumed_integrated_autocorrelation_time=10,
+        build_algorithm=helpers.build_hmc,
         reference_values={
             "acceptance_rate": 0.931125,
             "mean_error_norm": 0.0233140530889457,
             "std_ratio_error_norm": 0.030549800435971733,
+        },
+    ),
+    "pcn_nonzero_reference_mean": _ChainCase(
+        setup_seed=150,
+        reference_mean_scale=30.0,
+        rng_seed=151,
+        step_width=0.1,
+        build_algorithm=helpers.build_pcn,
+        reference_values={
+            "acceptance_rate": 0.469625,
+            "mean_error_norm": 0.13380711087815927,
+            "std_ratio_error_norm": 0.0538375793873195,
+        },
+    ),
+    "mala_nonzero_reference_mean": _ChainCase(
+        setup_seed=160,
+        reference_mean_scale=30.0,
+        rng_seed=161,
+        step_width=0.01,
+        build_algorithm=helpers.build_mala,
+        reference_values={
+            "acceptance_rate": 0.69775,
+            "mean_error_norm": 0.07868048177135283,
+            "std_ratio_error_norm": 0.025096479104282757,
+        },
+    ),
+    "pmala_nonzero_reference_mean": _ChainCase(
+        setup_seed=170,
+        reference_mean_scale=30.0,
+        rng_seed=171,
+        step_width=0.01,
+        build_algorithm=helpers.build_pmala,
+        reference_values={
+            "acceptance_rate": 0.66125,
+            "mean_error_norm": 0.054856446910743144,
+            "std_ratio_error_norm": 0.027793710613248698,
+        },
+    ),
+    "hmc_nonzero_reference_mean": _ChainCase(
+        setup_seed=180,
+        reference_mean_scale=30.0,
+        rng_seed=181,
+        step_width=0.08,
+        build_algorithm=helpers.build_hmc,
+        reference_values={
+            "acceptance_rate": 0.946375,
+            "mean_error_norm": 0.020319516592932196,
+            "std_ratio_error_norm": 0.05129962797405148,
         },
     ),
 }
@@ -180,10 +197,10 @@ def chain_result(request: pytest.FixtureRequest) -> _ChainResult:
     """Run `request.param`'s chain once; shared by both the statistical and regression tests below
     (module-scoped, so it is not re-run for each)."""
     case: _ChainCase = request.param
-    setup = helpers.create_quadratic_gaussian_setup(seed=case.setup_seed)
-    posterior_mean, posterior_covariance = helpers.gaussian_posterior_moments(
-        setup.hessian, setup.minimizer, setup.covariance
+    setup = helpers.create_quadratic_gaussian_setup(
+        seed=case.setup_seed, reference_mean_scale=case.reference_mean_scale
     )
+    posterior_mean, posterior_covariance = setup.compute_posterior_moments()
     algorithm = case.build_algorithm(setup, case.step_width)
     rng = np.random.default_rng(case.rng_seed)
 
@@ -199,27 +216,29 @@ def test_chain_recovers_analytic_posterior_moments(chain_result: _ChainResult) -
     correctly against an independent oracle, complementing (not replacing) each algorithm's exact
     single-step detailed-balance tests in `unit/algorithms/`.
 
-    `chain_result.case.assumed_integrated_autocorrelation_time` converts `_NUM_SAMPLES` into an
-    effective sample size for the CLT-based standard error below; it is not measured directly (that
-    would need a real ESS estimator, adding complexity to a test meant as a coarse sanity check),
-    but a deliberately conservative (too-generous) round number, keeping the false-failure rate low
-    at the cost of a looser check.
+    The effective sample sizes per component, estimated from the chain by
+    `compute_effective_sample_size` (of $x$ for the mean, of $(x - \\mu)^2$ for the variance),
+    convert the number of samples into the CLT-based standard errors below.
     """
     posterior_variance = np.diag(chain_result.posterior_covariance)
-    effective_sample_size = _NUM_SAMPLES / chain_result.case.assumed_integrated_autocorrelation_time
+    mean_effective_sample_size = compute_effective_sample_size([chain_result.samples])
+    # The variance estimator averages $(x - \mu)^2$, whose autocorrelation differs from that of $x$.
+    variance_effective_sample_size = compute_effective_sample_size(
+        [(chain_result.samples - chain_result.posterior_mean) ** 2]
+    )
 
     # Per-coordinate errors normalized by their standard error, compared against the scalar
     # _NUM_STANDARD_ERRORS threshold directly (rather than passing an array `atol` to
     # `assert_allclose`, whose mismatch-reporting path does not support that).
     sample_mean = chain_result.samples.mean(axis=0)
-    mean_standard_error = np.sqrt(posterior_variance / effective_sample_size)
+    mean_standard_error = np.sqrt(posterior_variance / mean_effective_sample_size)
     normalized_mean_error = (sample_mean - chain_result.posterior_mean) / mean_standard_error
     np.testing.assert_allclose(
         normalized_mean_error, np.zeros_like(normalized_mean_error), atol=_NUM_STANDARD_ERRORS
     )
 
     sample_variance = chain_result.samples.var(axis=0, ddof=1)
-    variance_standard_error = posterior_variance * np.sqrt(2.0 / effective_sample_size)
+    variance_standard_error = posterior_variance * np.sqrt(2.0 / variance_effective_sample_size)
     normalized_variance_error = (sample_variance - posterior_variance) / variance_standard_error
     np.testing.assert_allclose(
         normalized_variance_error,

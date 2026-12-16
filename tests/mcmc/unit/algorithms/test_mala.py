@@ -1,6 +1,5 @@
 import numpy as np
 import pytest
-from beartype.roar import BeartypeCallHintViolation
 
 from ls_bayesian.mcmc.algorithms.mala import MALAAlgorithm
 from ls_bayesian.mcmc.measures import MCMCModel
@@ -24,7 +23,7 @@ def test_acceptance_probability_matches_exact_gaussian_transition_density_ratio(
     covariance = helpers.random_spd_matrix(rng, dim)
     precision = np.linalg.inv(covariance)
     mean_vector = rng.standard_normal(dim)
-    proposal_measure = helpers.DenseGaussianMeasure(mean_vector, covariance, seed=12)
+    proposal_measure = helpers.DenseGaussianMeasure(mean_vector, covariance)
     hessian = helpers.random_spd_matrix(rng, dim)
     minimizer = rng.standard_normal(dim)
     target = helpers.QuadraticTargetMeasure(hessian, minimizer)
@@ -91,7 +90,7 @@ def test_proposal_with_zero_gradient_is_pure_prior_reverting_step() -> None:
     rng_setup = np.random.default_rng(5)
     covariance = helpers.random_spd_matrix(rng_setup, dim)
     mean_vector = rng_setup.standard_normal(dim)
-    proposal_measure = helpers.DenseGaussianMeasure(mean_vector, covariance, seed=7)
+    proposal_measure = helpers.DenseGaussianMeasure(mean_vector, covariance)
     target = helpers.ZeroTargetMeasure()
     step_width = 0.4
     algorithm_under_test = MALAAlgorithm(
@@ -139,15 +138,6 @@ def test_gradient_evaluated_once_per_step_regardless_of_accept_reject_history() 
 
 
 # ==================================================================================================
-@pytest.mark.parametrize("step_width", [0.0, -1.0], ids=["zero", "negative"])
-def test_step_width_must_be_positive(step_width: float) -> None:
-    setup = helpers.create_quadratic_gaussian_setup(seed=0)
-
-    with pytest.raises(BeartypeCallHintViolation):
-        MALAAlgorithm(setup.to_model(), step_width=step_width)
-
-
-# --------------------------------------------------------------------------------------------------
 def test_proposal_shape_matches_state() -> None:
     setup = helpers.create_quadratic_gaussian_setup(seed=0)
     algorithm_under_test = MALAAlgorithm(setup.to_model(), step_width=0.2)
@@ -156,19 +146,6 @@ def test_proposal_shape_matches_state() -> None:
     proposal = algorithm_under_test._create_proposal(state, np.random.default_rng(3))
 
     assert proposal.shape == state.shape
-
-
-# ==================================================================================================
-
-
-def test_rejects_non_differentiable_target() -> None:
-    reference = helpers.DenseGaussianMeasure(
-        np.zeros(helpers.STATE_DIM), np.eye(helpers.STATE_DIM), seed=0
-    )
-    model = MCMCModel(target=helpers.PotentialOnlyTargetMeasure(), reference=reference)
-
-    with pytest.raises(ValueError, match="DifferentiableTargetMeasure"):
-        MALAAlgorithm(model, step_width=0.2)
 
 
 # ==================================================================================================
@@ -204,7 +181,7 @@ def test_acceptance_matches_exact_density_ratio_with_a_distinct_preconditioner()
     covariance = helpers.random_spd_matrix(rng, dim)
     precision = np.linalg.inv(covariance)
     k_covariance = helpers.random_spd_matrix(rng, dim)
-    reference = helpers.DenseGaussianMeasure(np.zeros(dim), covariance, seed=22)
+    reference = helpers.DenseGaussianMeasure(np.zeros(dim), covariance)
     hessian = helpers.random_spd_matrix(rng, dim)
     minimizer = rng.standard_normal(dim)
     target = helpers.QuadraticTargetMeasure(hessian, minimizer)

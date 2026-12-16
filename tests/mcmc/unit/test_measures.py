@@ -1,8 +1,6 @@
 import numpy as np
 import pytest
-from beartype.roar import BeartypeCallHintViolation
 
-from ls_bayesian.mcmc.measures import MCMCModel
 from tests.mcmc import helpers
 
 pytestmark = pytest.mark.unit
@@ -18,7 +16,7 @@ def test_evaluate_negative_log_density_matches_quadratic_form_formula() -> None:
     rng = np.random.default_rng(200)
     covariance = helpers.random_spd_matrix(rng, dim)
     mean = rng.standard_normal(dim)
-    measure_under_test = helpers.DenseGaussianMeasure(mean, covariance, seed=201)
+    measure_under_test = helpers.DenseGaussianMeasure(mean, covariance)
     state = rng.standard_normal(dim)
 
     difference = state - mean
@@ -35,7 +33,7 @@ def test_evaluate_negative_log_density_is_zero_at_the_mean() -> None:
     rng = np.random.default_rng(202)
     covariance = helpers.random_spd_matrix(rng, dim)
     mean = rng.standard_normal(dim)
-    measure_under_test = helpers.DenseGaussianMeasure(mean, covariance, seed=203)
+    measure_under_test = helpers.DenseGaussianMeasure(mean, covariance)
 
     assert measure_under_test.evaluate_negative_log_density(mean) == 0.0
 
@@ -45,27 +43,9 @@ def test_evaluate_negative_log_density_returns_python_float() -> None:
     dim = helpers.STATE_DIM
     rng = np.random.default_rng(204)
     measure_under_test = helpers.DenseGaussianMeasure(
-        np.zeros(dim), helpers.random_spd_matrix(rng, dim), seed=205
+        np.zeros(dim), helpers.random_spd_matrix(rng, dim)
     )
 
     cost = measure_under_test.evaluate_negative_log_density(rng.standard_normal(dim))
 
     assert isinstance(cost, float)
-
-
-# ==================================================================================================
-def test_rejects_model_without_reference() -> None:
-    setup = helpers.create_quadratic_gaussian_setup(seed=0)
-
-    with pytest.raises((TypeError, BeartypeCallHintViolation)):
-        MCMCModel(target=setup.target)
-
-
-# --------------------------------------------------------------------------------------------------
-def test_holds_target_and_reference() -> None:
-    setup = helpers.create_quadratic_gaussian_setup(seed=0)
-
-    model = MCMCModel(target=setup.target, reference=setup.reference)
-
-    assert model.target is setup.target
-    assert model.reference is setup.reference

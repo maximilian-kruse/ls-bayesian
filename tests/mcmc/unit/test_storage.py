@@ -118,26 +118,16 @@ def test_zarr_storage_rejects_chunk_size_mismatching_existing_store(tmp_path: Pa
 
 
 # --------------------------------------------------------------------------------------------------
-def test_zarr_storage_overwrite_true_ignores_existing_chunk_size(tmp_path: Path) -> None:
-    first_storage = ZarrStorage(tmp_path, chunk_size=4, buffer_size=1)
-    first_storage.store(np.array([1.0]))
-
-    second_storage = ZarrStorage(tmp_path, chunk_size=5, buffer_size=1, overwrite=True)
-    second_storage.store(np.array([2.0]))
-
-    assert second_storage.values.chunks[0] == 5
-
-
-# --------------------------------------------------------------------------------------------------
-def test_zarr_storage_overwrite_true_truncates_existing_store(tmp_path: Path) -> None:
+def test_zarr_storage_overwrite_true_replaces_the_existing_store(tmp_path: Path) -> None:
     first_storage = ZarrStorage(tmp_path, chunk_size=4, buffer_size=1)
     first_storage.store(np.array([1.0]))
     first_storage.store(np.array([2.0]))
 
-    second_storage = ZarrStorage(tmp_path, chunk_size=4, buffer_size=1, overwrite=True)
+    second_storage = ZarrStorage(tmp_path, chunk_size=5, buffer_size=1, overwrite=True)
     second_storage.store(np.array([3.0]))
 
     np.testing.assert_allclose(second_storage.values, [[3.0]])
+    assert second_storage.values.chunks[0] == 5
 
 
 # --------------------------------------------------------------------------------------------------

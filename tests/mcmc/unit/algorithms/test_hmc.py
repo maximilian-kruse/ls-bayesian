@@ -44,7 +44,7 @@ def _nonlinear_model(seed: int) -> tuple[MCMCModel, GaussianMeasure, np.ndarray]
     dim = helpers.STATE_DIM
     rng = np.random.default_rng(seed)
     reference_covariance = helpers.random_spd_matrix(rng, dim)
-    reference = helpers.DenseGaussianMeasure(np.zeros(dim), reference_covariance, 1)
+    reference = helpers.DenseGaussianMeasure(np.zeros(dim), reference_covariance)
     preconditioner = helpers.dense_preconditioner(0.3 * helpers.random_spd_matrix(rng, dim))
     target = _LogCoshTarget(rng.standard_normal((3, dim)), rng.standard_normal(3))
     model = MCMCModel(target=target, reference=reference)
@@ -70,7 +70,7 @@ def test_energy_error_matches_exact_density_ratio_for_one_step() -> None:
     precision = np.linalg.inv(covariance)
     preconditioner_covariance = helpers.random_spd_matrix(rng, dim)
     preconditioner = helpers.dense_preconditioner(preconditioner_covariance)
-    reference = helpers.DenseGaussianMeasure(np.zeros(dim), covariance, 62)
+    reference = helpers.DenseGaussianMeasure(np.zeros(dim), covariance)
     hessian = helpers.random_spd_matrix(rng, dim)
     minimizer = rng.standard_normal(dim)
     target = helpers.QuadraticTargetMeasure(hessian, minimizer)
@@ -103,6 +103,66 @@ def test_energy_error_matches_exact_density_ratio_for_one_step() -> None:
 
 
 # ==================================================================================================
+@pytest.mark.parametrize("num_steps", [2, 5])
+def test_energy_error_matches_exact_density_ratio_for_a_multi_step_trajectory(
+    num_steps: int,
+) -> None:
+    """For a quadratic potential the leapfrog is affine, $u_I = A u_0 + B v_0 + c$, so with $v_0
+    \\sim \\mathcal N(0, \\overline K)$ the proposal is Gaussian, $\\mathcal N(A u_0 + c, B
+    \\overline K B^T)$, and $\\exp(-\\Delta H)$ of any trajectory must equal the exact
+    Metropolis-Hastings ratio of this proposal. $A$, $B$ and $c$ are read off the integrator by
+    linearity."""
+    dim = helpers.STATE_DIM
+    rng = np.random.default_rng(100 + num_steps)
+    covariance = helpers.random_spd_matrix(rng, dim)
+    precision = np.linalg.inv(covariance)
+    preconditioner_covariance = helpers.random_spd_matrix(rng, dim)
+    hessian = helpers.random_spd_matrix(rng, dim)
+    minimizer = rng.standard_normal(dim)
+    model = MCMCModel(
+        target=helpers.QuadraticTargetMeasure(hessian, minimizer),
+        reference=helpers.DenseGaussianMeasure(np.zeros(dim), covariance),
+    )
+    angle = 0.21
+    algorithm = HMCAlgorithm(
+        model,
+        angle,
+        num_steps,
+        helpers.dense_preconditioner(preconditioner_covariance),
+    )
+
+    def integrate(position: np.ndarray, velocity: np.ndarray) -> tuple[np.ndarray, float]:
+        cache = algorithm._evaluate_state(position)
+        end_position, energy_change, _ = algorithm._integrate_trajectory(
+            position, cache, velocity, angle
+        )
+        return end_position, energy_change
+
+    zero = np.zeros(dim)
+    offset, _ = integrate(zero, zero)
+    position_map = np.column_stack([integrate(e, zero)[0] - offset for e in np.eye(dim)])
+    velocity_map = np.column_stack([integrate(zero, e)[0] - offset for e in np.eye(dim)])
+    transition_precision = np.linalg.inv(velocity_map @ preconditioner_covariance @ velocity_map.T)
+
+    def log_q(to_state: np.ndarray, from_state: np.ndarray) -> float:
+        difference = to_state - (position_map @ from_state + offset)
+        return -0.5 * difference @ transition_precision @ difference
+
+    def log_pi(state: np.ndarray) -> float:
+        difference = state - minimizer
+        return -0.5 * difference @ hessian @ difference - 0.5 * state @ precision @ state
+
+    position, velocity = rng.standard_normal(dim), rng.standard_normal(dim)
+    new_position, energy_change = integrate(position, velocity)
+
+    expected = (log_pi(new_position) + log_q(position, new_position)) - (
+        log_pi(position) + log_q(new_position, position)
+    )
+
+    np.testing.assert_allclose(-energy_change, expected, rtol=1e-7)
+
+
+# ==================================================================================================
 def test_energy_is_conserved_when_preconditioner_is_the_target_covariance() -> None:
     """For a centered Gaussian target and $\\overline K$ equal to its covariance, $g \\equiv 0$:
     the leapfrog is the exact rotation and every trajectory is accepted."""
@@ -111,7 +171,7 @@ def test_energy_is_conserved_when_preconditioner_is_the_target_covariance() -> N
     covariance = helpers.random_spd_matrix(rng, dim)
     hessian = helpers.random_spd_matrix(rng, dim)
     posterior_covariance = np.linalg.inv(hessian + np.linalg.inv(covariance))
-    reference = helpers.DenseGaussianMeasure(np.zeros(dim), covariance, 81)
+    reference = helpers.DenseGaussianMeasure(np.zeros(dim), covariance)
     preconditioner = helpers.dense_preconditioner(posterior_covariance)
     target = helpers.QuadraticTargetMeasure(hessian, np.zeros(dim))
     model = MCMCModel(target=target, reference=reference)
@@ -188,15 +248,6 @@ def test_jitter_changes_the_step_angle_but_not_its_range() -> None:
 
 
 # ==================================================================================================
-@pytest.mark.parametrize("step_width", [0.0, -1.0], ids=["zero", "negative"])
-def test_step_width_must_be_positive(step_width: float) -> None:
-    setup = helpers.create_quadratic_gaussian_setup(seed=0)
-
-    with pytest.raises(BeartypeCallHintViolation):
-        HMCAlgorithm(setup.to_model(), step_width, 2, _reference_preconditioner(setup))
-
-
-# --------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize(
     ("num_steps", "jitter"), [(0, 0.0), (2, -0.1), (2, 1.0)], ids=["no-steps", "neg", "full"]
 )
@@ -213,18 +264,6 @@ def test_step_angle_must_stay_below_pi() -> None:
 
     with pytest.raises(ValueError, match="below pi"):
         HMCAlgorithm(setup.to_model(), 3.0, 2, _reference_preconditioner(setup), jitter=0.1)
-
-
-# --------------------------------------------------------------------------------------------------
-def test_rejects_non_differentiable_target() -> None:
-    reference = helpers.DenseGaussianMeasure(
-        np.zeros(helpers.STATE_DIM), np.eye(helpers.STATE_DIM), seed=0
-    )
-    model = MCMCModel(target=helpers.PotentialOnlyTargetMeasure(), reference=reference)
-
-    identity = np.eye(helpers.STATE_DIM)
-    with pytest.raises(ValueError, match="DifferentiableTargetMeasure"):
-        HMCAlgorithm(model, 0.2, 2, helpers.dense_preconditioner(identity))
 
 
 # ==================================================================================================

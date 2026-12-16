@@ -1,16 +1,68 @@
 from pathlib import Path
+from typing import override
 
 import numpy as np
 import pytest
 from beartype.roar import BeartypeCallHintViolation
 
 from ls_bayesian.common.logging import BaseLogger, LoggerSettings
+from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
 from ls_bayesian.mcmc.output import AcceptanceQoI, IdentityStatistic, build
 from ls_bayesian.mcmc.sampler import Sampler, SamplerSettings
-from ls_bayesian.mcmc.storage import NumpyStorage
+from ls_bayesian.mcmc.storage import MCMCStorage, NumpyStorage
 from tests.mcmc import helpers
 
 pytestmark = pytest.mark.unit
+
+
+# ==================================================================================================
+class FailingAfterNStepsAlgorithm(MCMCAlgorithm):
+    """Always accepts and advances by `proposal_increment`, but raises `RuntimeError` on the
+    `fail_at_call`-th call to `_create_proposal` -- exercises `Sampler.run`'s flush-on-exception
+    guarantee."""
+
+    def __init__(self, fail_at_call: int, proposal_increment: float = 1.0) -> None:
+        super().__init__(step_width=1.0)
+        self.fail_at_call = fail_at_call
+        self.proposal_increment = proposal_increment
+        self.num_create_proposal_calls = 0
+
+    @override
+    def _create_proposal(self, state: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+        self.num_create_proposal_calls += 1
+        if self.num_create_proposal_calls == self.fail_at_call:
+            raise RuntimeError("synthetic failure")
+        return state + self.proposal_increment
+
+    @override
+    def _evaluate_acceptance_probability(
+        self, current_state: np.ndarray, proposal: np.ndarray
+    ) -> float:
+        return 1.0
+
+
+# ==================================================================================================
+class RecordingStorage(MCMCStorage):
+    """Wraps another `MCMCStorage`, recording how often `flush` was called -- for testing
+    `Sampler.run`'s flush-on-exception guarantee."""
+
+    def __init__(self, wrapped: MCMCStorage) -> None:
+        self._wrapped = wrapped
+        self.flush_call_count = 0
+
+    @override
+    def store(self, sample: np.ndarray) -> None:
+        self._wrapped.store(sample)
+
+    @property
+    @override
+    def values(self) -> object:
+        return self._wrapped.values
+
+    @override
+    def flush(self) -> None:
+        self.flush_call_count += 1
+        self._wrapped.flush()
 
 
 # ==================================================================================================
@@ -72,8 +124,8 @@ def test_run_logs_header_exactly_once_at_first_logged_iteration(tmp_path: Path) 
 
 # ==================================================================================================
 def test_run_flushes_storage_on_exception() -> None:
-    algorithm_under_test = helpers.FailingAfterNStepsAlgorithm(fail_at_call=2)
-    storage = helpers.RecordingStorage(NumpyStorage())
+    algorithm_under_test = FailingAfterNStepsAlgorithm(fail_at_call=2)
+    storage = RecordingStorage(NumpyStorage())
     settings = SamplerSettings(num_samples=5, store_interval=1, log_interval=1)
     sampler_under_test = Sampler(algorithm_under_test, storage=storage)
 
@@ -103,7 +155,7 @@ def test_run_is_reproducible_for_same_seed_and_diverges_for_different_seed() -> 
 
 # ==================================================================================================
 def test_run_with_num_samples_one_never_calls_compute_step() -> None:
-    algorithm_under_test = helpers.FailingAfterNStepsAlgorithm(fail_at_call=1)
+    algorithm_under_test = FailingAfterNStepsAlgorithm(fail_at_call=1)
     settings = SamplerSettings(num_samples=1)
     sampler_under_test = Sampler(algorithm_under_test)
 

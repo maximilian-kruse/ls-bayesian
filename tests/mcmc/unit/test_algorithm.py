@@ -9,85 +9,47 @@ pytestmark = pytest.mark.unit
 
 
 # ==================================================================================================
-def test_compute_step_accepts_when_uniform_draw_below_probability() -> None:
-    algorithm_under_test = helpers.FakeMCMCAlgorithm(acceptance_probability=0.5)
-
-    class FixedUniformGenerator(np.random.Generator):
-        def __init__(self) -> None:
-            super().__init__(np.random.PCG64(0))
-
-        @override
-        def uniform(self, *args: object, **kwargs: object) -> float:
-            return 0.3
-
-    _, accepted = algorithm_under_test.compute_step(np.zeros(2), FixedUniformGenerator())
-
-    assert accepted
-
-
-# --------------------------------------------------------------------------------------------------
-def test_compute_step_rejects_when_acceptance_probability_zero() -> None:
-    algorithm_under_test = helpers.FakeMCMCAlgorithm(acceptance_probability=0.0)
-    rng = np.random.default_rng(0)
-
-    _, accepted = algorithm_under_test.compute_step(np.zeros(2), rng)
-
-    assert not accepted
-
-
-# ==================================================================================================
-def test_compute_step_returns_proposal_object_on_accept() -> None:
-    class RecordingAlgorithm(helpers.FakeMCMCAlgorithm):
-        def __init__(self, *args: object, **kwargs: object) -> None:
-            super().__init__(*args, **kwargs)
-            self.last_proposal: np.ndarray | None = None
-
-        @override
-        def _create_proposal(self, state: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-            self.last_proposal = super()._create_proposal(state, rng)
-            return self.last_proposal
-
-    algorithm_under_test = RecordingAlgorithm(acceptance_probability=1.0)
-    rng = np.random.default_rng(0)
-
-    new_state, accepted = algorithm_under_test.compute_step(np.zeros(2), rng)
-
-    assert accepted
-    assert new_state is algorithm_under_test.last_proposal
-
-
-# --------------------------------------------------------------------------------------------------
-def test_compute_step_returns_current_state_object_on_reject() -> None:
-    algorithm_under_test = helpers.FakeMCMCAlgorithm(
-        acceptance_probability=0.0, proposal_increment=1
-    )
-    rng = np.random.default_rng(0)
+def test_compute_step_returns_the_proposal_on_accept() -> None:
+    algorithm_under_test = helpers.FakeMCMCAlgorithm(acceptance_probability=1.0)
     current_state = np.zeros(2)
 
-    new_state, accepted = algorithm_under_test.compute_step(current_state, rng)
+    new_state, accepted = algorithm_under_test.compute_step(current_state, np.random.default_rng(0))
+
+    assert accepted
+    np.testing.assert_array_equal(new_state, current_state + 1.0)
+
+
+# --------------------------------------------------------------------------------------------------
+def test_compute_step_returns_the_current_state_object_on_reject() -> None:
+    algorithm_under_test = helpers.FakeMCMCAlgorithm(acceptance_probability=0.0)
+    current_state = np.zeros(2)
+
+    new_state, accepted = algorithm_under_test.compute_step(current_state, np.random.default_rng(0))
 
     assert not accepted
     assert new_state is current_state
 
 
 # ==================================================================================================
-def test_compute_step_calls_update_cache_exactly_once_with_correct_flag() -> None:
+def test_accepted_proposal_cache_becomes_the_current_cache() -> None:
     algorithm_under_test = helpers.FakeMCMCAlgorithm(acceptance_probability=1.0)
-    rng = np.random.default_rng(0)
+    algorithm_under_test._current_cache = -1.0
 
-    algorithm_under_test.compute_step(np.zeros(2), rng)
+    algorithm_under_test.compute_step(np.zeros(2), np.random.default_rng(0))
 
-    assert algorithm_under_test.update_cache_calls == [True]
+    assert algorithm_under_test._current_cache == 2.0
+    assert algorithm_under_test._pending_cache is None
 
 
 # --------------------------------------------------------------------------------------------------
-def test_compute_step_calls_update_cache_with_false_on_reject() -> None:
+def test_rejected_proposal_cache_is_discarded_and_the_current_cache_kept() -> None:
     algorithm_under_test = helpers.FakeMCMCAlgorithm(acceptance_probability=0.0)
-    rng = np.random.default_rng(0)
+    algorithm_under_test._current_cache = -1.0
 
-    algorithm_under_test.compute_step(np.zeros(2), rng)
+    algorithm_under_test.compute_step(np.zeros(2), np.random.default_rng(0))
 
-    assert algorithm_under_test.update_cache_calls == [False]
+    assert algorithm_under_test._current_cache == -1.0
+    assert algorithm_under_test._pending_cache is None
 
 
 # ==================================================================================================
@@ -112,10 +74,9 @@ def test_compute_step_calls_hooks_in_documented_order() -> None:
             call_order.append("_update_cache")
             super()._update_cache(accepted)
 
-    algorithm_under_test = RecordingAlgorithm(acceptance_probability=1.0)
-    rng = np.random.default_rng(0)
-
-    algorithm_under_test.compute_step(np.zeros(2), rng)
+    RecordingAlgorithm(acceptance_probability=1.0).compute_step(
+        np.zeros(2), np.random.default_rng(0)
+    )
 
     assert call_order == [
         "_create_proposal",

@@ -10,13 +10,15 @@ from typing import override
 import numpy as np
 
 from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
+from ls_bayesian.mcmc.algorithms.hmc import HMCAlgorithm
+from ls_bayesian.mcmc.algorithms.mala import MALAAlgorithm
+from ls_bayesian.mcmc.algorithms.pcn import PCNAlgorithm
 from ls_bayesian.mcmc.measures import (
     DifferentiableTargetMeasure,
     GaussianMeasure,
     MCMCModel,
     TargetMeasure,
 )
-from ls_bayesian.mcmc.storage import MCMCStorage
 from tests import notebook_helpers
 
 STATE_DIM = 5
@@ -49,19 +51,6 @@ def generate_ar1_chain(
 
 
 # --------------------------------------------------------------------------------------------------
-def gaussian_posterior_moments(
-    hessian: np.ndarray, minimizer: np.ndarray, prior_covariance: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    r"""Closed-form mean/covariance of the Gaussian posterior obtained by combining a quadratic
-    potential $\Phi(u) = \frac{1}{2}(u-a)^T H (u-a)$ (see `QuadraticTargetMeasure`) with a
-    centered Gaussian reference $\mathcal N(0, C)$: the product of the two densities is Gaussian
-    with precision $H + C^{-1}$ and mean $(H+C^{-1})^{-1} H a$.
-    """
-    reference_precision = np.linalg.inv(prior_covariance)
-    posterior_precision = hessian + reference_precision
-    posterior_covariance = np.linalg.inv(posterior_precision)
-    posterior_mean = posterior_covariance @ (hessian @ minimizer)
-    return posterior_mean, posterior_covariance
 
 
 # ==================================================================================================
@@ -73,13 +62,11 @@ class DenseGaussianMeasure(GaussianMeasure):
         self,
         mean_vector: np.ndarray,
         covariance_matrix: np.ndarray,
-        seed: int,
     ) -> None:
         self.mean_vector = mean_vector
         self.covariance_matrix = covariance_matrix
         self.precision_matrix = np.linalg.inv(covariance_matrix)
         self.covariance_factor = np.linalg.cholesky(covariance_matrix)
-        self._rng = np.random.default_rng(seed)
 
     @property
     @override
@@ -92,24 +79,16 @@ class DenseGaussianMeasure(GaussianMeasure):
         return self.covariance_factor.shape[1]
 
     @override
-    @override
     def apply_covariance_factorization(self, random_vector: np.ndarray) -> np.ndarray:
         return self.covariance_factor @ random_vector
 
-    @override
     @override
     def apply_covariance_operator(self, vector: np.ndarray) -> np.ndarray:
         return self.covariance_matrix @ vector
 
     @override
-    @override
     def apply_precision_operator(self, vector: np.ndarray) -> np.ndarray:
         return self.precision_matrix @ vector
-
-    def generate_random_increment(self) -> np.ndarray:
-        """Draw one i.i.d. standard normal vector of `random_vector_size`, from this instance's
-        own seeded RNG."""
-        return self._rng.standard_normal(self.random_vector_size)
 
 
 # ==================================================================================================
@@ -117,8 +96,9 @@ class QuadraticTargetMeasure(DifferentiableTargetMeasure):
     r"""Quadratic potential $\Phi(u) = \frac{1}{2}(u-a)^T H (u-a)$, exact gradient $H(u-a)$.
 
     A quadratic $\Phi$ combined with a Gaussian reference measure makes the resulting target $\mu$
-    itself Gaussian, with moments given in closed form by `gaussian_posterior_moments` -- used as
-    the independent oracle for detailed-balance and stationarity checks.
+    itself Gaussian, with moments given in closed form by
+    `QuadraticGaussianSetup.compute_posterior_moments` -- used as the independent oracle for
+    detailed-balance and stationarity checks.
     """
 
     def __init__(self, matrix: np.ndarray, minimizer: np.ndarray) -> None:
@@ -138,36 +118,45 @@ class QuadraticTargetMeasure(DifferentiableTargetMeasure):
 # ==================================================================================================
 @dataclass
 class QuadraticGaussianSetup:
-    """A quadratic target combined with a centered dense Gaussian reference, shared across
-    multiple test files."""
+    r"""A quadratic target combined with a dense Gaussian reference, shared across test files.
+
+    With $\Phi(u) = \frac{1}{2}(u-a)^T H (u-a)$ and the reference $\mathcal N(\bar m, C)$ the target
+    is Gaussian itself, with precision $H + C^{-1}$ and mean $(H + C^{-1})^{-1}(H a + C^{-1}\bar
+    m)$ -- the independent oracle for stationarity checks.
+    """
 
     target: QuadraticTargetMeasure
     reference: DenseGaussianMeasure
-    hessian: np.ndarray
-    minimizer: np.ndarray
-    covariance: np.ndarray
 
     def to_model(self) -> MCMCModel:
         """Build an `MCMCModel` from this setup's `target` and `reference`."""
         return MCMCModel(target=self.target, reference=self.reference)
 
+    def compute_posterior_moments(self) -> tuple[np.ndarray, np.ndarray]:
+        """Closed-form mean and covariance of the target."""
+        hessian = self.target.matrix
+        posterior_covariance = np.linalg.inv(hessian + self.reference.precision_matrix)
+        posterior_mean = posterior_covariance @ (
+            hessian @ self.target.minimizer + self.reference.precision_matrix @ self.reference.mean
+        )
+        return posterior_mean, posterior_covariance
+
 
 # --------------------------------------------------------------------------------------------------
-def create_quadratic_gaussian_setup(seed: int) -> QuadraticGaussianSetup:
+def create_quadratic_gaussian_setup(
+    seed: int, reference_mean_scale: float = 0.0
+) -> QuadraticGaussianSetup:
     """Build a `QuadraticGaussianSetup` with random SPD target Hessian and reference covariance,
-    and a random target minimizer, all derived from `seed`."""
+    derived from `seed`. The reference mean is `reference_mean_scale` times a fixed ramp from -1
+    to 1, and the target minimizer is a random offset from it."""
     rng = np.random.default_rng(seed)
     hessian = random_spd_matrix(rng, STATE_DIM)
     covariance = random_spd_matrix(rng, STATE_DIM)
-    minimizer = rng.standard_normal(STATE_DIM)
-    reference = DenseGaussianMeasure(np.zeros(STATE_DIM), covariance, seed=seed + 1000)
-    target = QuadraticTargetMeasure(hessian, minimizer)
+    reference_mean = reference_mean_scale * np.linspace(-1.0, 1.0, STATE_DIM)
+    minimizer = reference_mean + rng.standard_normal(STATE_DIM)
     return QuadraticGaussianSetup(
-        target=target,
-        reference=reference,
-        hessian=hessian,
-        minimizer=minimizer,
-        covariance=covariance,
+        target=QuadraticTargetMeasure(hessian, minimizer),
+        reference=DenseGaussianMeasure(reference_mean, covariance),
     )
 
 
@@ -218,80 +207,28 @@ class CallCountingTargetMeasure(DifferentiableTargetMeasure):
 
 
 # ==================================================================================================
-class FakeMCMCAlgorithm(MCMCAlgorithm):
+class FakeMCMCAlgorithm(MCMCAlgorithm[float]):
     """Deterministic double: constant acceptance probability, proposal obtained by adding
-    `proposal_increment` to the current state. Records every `_update_cache` call for orchestration
-    tests. `step_width` is fixed at `1.0`, unused beyond satisfying the ABC constructor."""
+    `proposal_increment` to the current state. The cache of a state is the sum of its components,
+    stored as pending by `_create_proposal`. `step_width` is fixed at `1.0`, unused beyond
+    satisfying the ABC constructor."""
 
     def __init__(self, acceptance_probability: float, proposal_increment: float = 1.0) -> None:
         super().__init__(step_width=1.0)
         self.acceptance_probability = acceptance_probability
         self.proposal_increment = proposal_increment
-        self.update_cache_calls: list[bool] = []
 
     @override
     def _create_proposal(self, state: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-        return state + self.proposal_increment
+        proposal = state + self.proposal_increment
+        self._pending_cache = float(proposal.sum())
+        return proposal
 
     @override
     def _evaluate_acceptance_probability(
         self, current_state: np.ndarray, proposal: np.ndarray
     ) -> float:
         return self.acceptance_probability
-
-    @override
-    def _update_cache(self, accepted: bool) -> None:
-        self.update_cache_calls.append(accepted)
-
-
-# ==================================================================================================
-class FailingAfterNStepsAlgorithm(MCMCAlgorithm):
-    """Always accepts and advances by `proposal_increment`, but raises `RuntimeError` on the
-    `fail_at_call`-th call to `_create_proposal` -- exercises `Sampler.run`'s flush-on-exception
-    guarantee."""
-
-    def __init__(self, fail_at_call: int, proposal_increment: float = 1.0) -> None:
-        super().__init__(step_width=1.0)
-        self.fail_at_call = fail_at_call
-        self.proposal_increment = proposal_increment
-        self.num_create_proposal_calls = 0
-
-    @override
-    def _create_proposal(self, state: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-        self.num_create_proposal_calls += 1
-        if self.num_create_proposal_calls == self.fail_at_call:
-            raise RuntimeError("synthetic failure")
-        return state + self.proposal_increment
-
-    @override
-    def _evaluate_acceptance_probability(
-        self, current_state: np.ndarray, proposal: np.ndarray
-    ) -> float:
-        return 1.0
-
-
-# ==================================================================================================
-class RecordingStorage(MCMCStorage):
-    """Wraps another `MCMCStorage`, recording how often `flush` was called -- for testing
-    `Sampler.run`'s flush-on-exception guarantee."""
-
-    def __init__(self, wrapped: MCMCStorage) -> None:
-        self._wrapped = wrapped
-        self.flush_call_count = 0
-
-    @override
-    def store(self, sample: np.ndarray) -> None:
-        self._wrapped.store(sample)
-
-    @property
-    @override
-    def values(self) -> object:
-        return self._wrapped.values
-
-    @override
-    def flush(self) -> None:
-        self.flush_call_count += 1
-        self._wrapped.flush()
 
 
 # ==================================================================================================
@@ -305,4 +242,32 @@ NOTEBOOK_EXECUTION_TIMEOUT_SECONDS = 120
 # ==================================================================================================
 def dense_preconditioner(covariance: np.ndarray) -> DenseGaussianMeasure:
     r"""The fixed dense preconditioner $\overline K$ = `covariance`, with zero mean."""
-    return DenseGaussianMeasure(np.zeros(covariance.shape[0]), covariance, seed=0)
+    return DenseGaussianMeasure(np.zeros(covariance.shape[0]), covariance)
+
+
+# ==================================================================================================
+def build_pcn(setup: QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
+    """Plain pCN on `setup`."""
+    return PCNAlgorithm(setup.to_model(), step_width)
+
+
+# --------------------------------------------------------------------------------------------------
+def build_mala(setup: QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
+    """MALA on `setup`, preconditioned by the reference itself."""
+    return MALAAlgorithm(setup.to_model(), step_width)
+
+
+# --------------------------------------------------------------------------------------------------
+def build_pmala(setup: QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
+    """MALA on `setup` with a separate preconditioner object of the reference covariance."""
+    return MALAAlgorithm(
+        setup.to_model(), step_width, dense_preconditioner(setup.reference.covariance_matrix)
+    )
+
+
+# --------------------------------------------------------------------------------------------------
+def build_hmc(setup: QuadraticGaussianSetup, step_width: float) -> MCMCAlgorithm:
+    """Jittered HMC with 5 leapfrog steps on `setup`, preconditioned by the reference."""
+    return HMCAlgorithm(
+        setup.to_model(), step_width, num_steps=5, preconditioner=setup.reference, jitter=0.2
+    )
