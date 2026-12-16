@@ -59,10 +59,11 @@ CUSTOM_LBFGS_REFERENCE_VALUES = {
     # to scale by yet, and convergence happens before a second iteration could use one.
     "natural_num_iterations": 1,
 }
+# The L-BFGS iteration count is not pinned: its line search is sensitive to rounding, so the count
+# differs between machines (33 locally, 29 on a CI runner). Only the comparison is asserted.
 NEWTON_CG_REFERENCE_VALUES = {
     "line_search_num_iterations": 12,
     "trust_region_num_iterations": 15,
-    "lbfgs_num_iterations": 33,
     "line_search_num_hessian_vector_products": 39,
     "trust_region_num_hessian_vector_products": 37,
 }
