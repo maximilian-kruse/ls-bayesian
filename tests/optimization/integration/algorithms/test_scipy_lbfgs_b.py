@@ -4,15 +4,12 @@ wrapper's own logic in isolation.
 """
 
 import numpy as np
-import pytest
 
 from ls_bayesian.optimization.algorithms.scipy_lbfgs_b import (
     ScipyLBFGSBOptimizer,
     ScipyLBFGSBSettings,
 )
 from tests.optimization import helpers
-
-pytestmark = pytest.mark.integration
 
 
 # ==================================================================================================

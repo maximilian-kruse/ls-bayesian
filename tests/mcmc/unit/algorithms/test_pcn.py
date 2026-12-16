@@ -6,8 +6,6 @@ from ls_bayesian.mcmc.algorithms.pcn import PCNAlgorithm
 from ls_bayesian.mcmc.measures import MCMCModel
 from tests.mcmc import helpers
 
-pytestmark = pytest.mark.unit
-
 # Double-precision round-off accumulated over dense O(STATE_DIM) linear algebra (matrix-vector
 # products, one matrix inverse) on both sides of the comparison.
 _DENSE_LINALG_RTOL = 1e-9

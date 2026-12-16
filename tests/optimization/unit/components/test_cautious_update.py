@@ -1,5 +1,4 @@
 import numpy as np
-import pytest
 
 from ls_bayesian.optimization.components.cautious_update import (
     AlwaysAcceptStrategy,
@@ -7,8 +6,6 @@ from ls_bayesian.optimization.components.cautious_update import (
     CautiousUpdateStrategy,
 )
 from tests.optimization import helpers
-
-pytestmark = pytest.mark.unit
 
 
 # ==================================================================================================

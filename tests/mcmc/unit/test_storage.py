@@ -6,8 +6,6 @@ import zarr
 
 from ls_bayesian.mcmc.storage import NumpyStorage, ZarrStorage
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 def test_numpy_storage_values_is_none_before_any_store() -> None:

@@ -6,12 +6,8 @@ current `ls_bayesian` API; a raised exception (e.g. from a renamed class or meth
 here before the reference-value comparison is even reached.
 """
 
-import pytest
-
 from tests import notebook_helpers
 from tests.optimization import helpers
-
-pytestmark = pytest.mark.integration
 
 # Expressions evaluated in the scipy_lbfgs notebook's final namespace, after all of its own cells
 # have run.

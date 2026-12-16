@@ -9,8 +9,6 @@ from ls_bayesian.common.logging import BaseLogger, LoggerSettings
 from ls_bayesian.spde_prior import components
 from tests.spde_prior import helpers
 
-pytestmark = pytest.mark.unit
-
 # Dimension of the random SPD test matrices, and size of the Laplacian that cannot be solved by CG
 # in two iterations.
 SPD_MATRIX_DIM = 6

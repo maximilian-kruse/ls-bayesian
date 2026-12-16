@@ -19,8 +19,6 @@ from ls_bayesian.optimization.components.globalization.line_search import (
 )
 from ls_bayesian.optimization.components.truncated_cg import TruncatedCGSettings
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 @pytest.mark.parametrize(

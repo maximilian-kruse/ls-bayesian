@@ -11,8 +11,6 @@ from ls_bayesian.lowrank.orthonormalization import (
 )
 from tests.lowrank import helpers
 
-pytestmark = pytest.mark.unit
-
 ORTHONORMALIZERS = [GramMatrixOrthonormalizer(), ModifiedGramSchmidtOrthonormalizer()]
 # Orthonormality of a basis built from n-term inner products is accurate to about n * eps. The
 # span is recovered with the precision Q, so its error is larger by kappa(Q) (about 41 here).

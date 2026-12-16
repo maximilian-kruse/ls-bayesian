@@ -12,8 +12,6 @@ from ls_bayesian.mcmc.sampler import Sampler, SamplerSettings
 from ls_bayesian.mcmc.storage import MCMCStorage, NumpyStorage
 from tests.mcmc import helpers
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 class FailingAfterNStepsAlgorithm(MCMCAlgorithm):

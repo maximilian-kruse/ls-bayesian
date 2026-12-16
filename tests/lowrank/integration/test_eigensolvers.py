@@ -14,8 +14,6 @@ from ls_bayesian.lowrank.gaussian import LowRankGaussian
 from ls_bayesian.lowrank.orthonormalization import ModifiedGramSchmidtOrthonormalizer
 from tests.lowrank import helpers
 
-pytestmark = pytest.mark.integration
-
 # Eigenpairs of a Hessian of lower rank than requested are rounding noise (relative to the largest
 # eigenvalue of about 4e2), orders of magnitude below this threshold, and the smallest eigenvalue
 # of interest (about 27) orders of magnitude above it.

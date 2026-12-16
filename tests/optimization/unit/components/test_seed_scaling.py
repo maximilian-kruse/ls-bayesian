@@ -8,8 +8,6 @@ from ls_bayesian.optimization.components.seed_scaling import (
 )
 from tests.optimization import helpers
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 def test_no_seed_scaling_returns_one_without_a_correction_pair() -> None:

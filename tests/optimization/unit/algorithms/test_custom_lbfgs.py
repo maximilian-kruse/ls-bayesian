@@ -18,8 +18,6 @@ from ls_bayesian.optimization.components.seed_scaling import (
 )
 from tests.optimization import helpers
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 def test_store_evicts_oldest_beyond_memory_size() -> None:

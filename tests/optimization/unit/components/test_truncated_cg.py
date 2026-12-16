@@ -8,8 +8,6 @@ from ls_bayesian.optimization.components.truncated_cg import (
 )
 from tests.optimization import helpers
 
-pytestmark = pytest.mark.unit
-
 DIMENSION = 6
 TOLERANCE = 1e-10
 

@@ -3,8 +3,6 @@ import pytest
 
 from tests.optimization import helpers
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 def test_evaluate_norm_matches_sqrt_of_inner_product_for_weighted_metric() -> None:

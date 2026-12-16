@@ -1,9 +1,6 @@
 import numpy as np
-import pytest
 
 from ls_bayesian.posterior import cache
-
-pytestmark = pytest.mark.unit
 
 
 # ==================================================================================================

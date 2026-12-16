@@ -24,8 +24,6 @@ from ls_bayesian.common.logging import BaseLogger, LoggerSettings
 from ls_bayesian.spde_prior import builder, fem, strategies
 from tests.spde_prior import helpers
 
-pytestmark = pytest.mark.integration
-
 P1_CASES = pytest.mark.parametrize("fem_case", helpers.P1_CASE_IDS, indirect=True)
 SINGLE_CASE = pytest.mark.parametrize("fem_case", ["1d_p1"], indirect=True)
 NEUMANN_ONLY = pytest.mark.parametrize("robin_const", [None], ids=["neumann"], indirect=True)

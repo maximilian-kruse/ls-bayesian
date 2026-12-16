@@ -12,8 +12,6 @@ from ls_bayesian.mcmc.output import (
     build,
 )
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 def test_component_qoi_extracts_indexed_value() -> None:

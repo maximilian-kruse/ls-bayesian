@@ -9,8 +9,6 @@ from beartype.roar import BeartypeCallHintViolation
 
 from ls_bayesian.common.logging import BaseLogger, LoggerSettings
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 def _check_if_file_handle_is_open(path: Path) -> bool:

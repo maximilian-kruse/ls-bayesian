@@ -6,11 +6,8 @@ dense posterior it computes itself, so no recorded reference values are needed.
 """
 
 import numpy as np
-import pytest
 
 from tests import notebook_helpers
-
-pytestmark = pytest.mark.integration
 
 NOTEBOOK_TIMEOUT_SECONDS = 300
 NOTEBOOK_PATH = notebook_helpers.REPO_ROOT / "examples" / "lowrank" / "lowrank_gaussian.ipynb"

@@ -14,10 +14,11 @@ smallest appropriate change → tests → run checks → review diff.
   deps (`pixi add`, `--pypi` only if not on conda-forge). Never hand-edit `pixi.lock`;
   commit it with `pyproject.toml` (holds all pixi config; no `pixi.toml`).
 - Envs: `default` (numpy/scipy/beartype), `prior` (+dolfinx), `mcmc` (+zarr), `dev`
-  (+ruff, jupyter, plotting), `test` (all + pytest). Tools need `-e`:
+  (ruff, pre-commit only), `examples` (+jupyter, plotting, prior, mcmc), `test` (`examples` +
+  pytest and the notebook runner). Tools need `-e`:
   - `pixi run -e dev ruff check src tests` / `ruff format src tests`
-  - `pixi run -e test pytest [path::test] [-m "unit and not slow"] [-n auto]`
-  - MPI: `pixi run -e test mpirun -n 2 python -m pytest tests/spde_prior/parallel -m parallel -p no:cacheprovider`
+  - `pixi run -e test pytest [path::test] [-n auto]`
+  - MPI: `pixi run -e test mpirun -n 2 python -m pytest tests/spde_prior/parallel -p no:cacheprovider`
 
 ## Architecture
 Subpackages in `src/ls_bayesian/` never import each other (only `common/`). Each

@@ -15,8 +15,6 @@ from ls_bayesian.common.logging import BaseLogger, LoggerSettings
 from ls_bayesian.spde_prior import spde_prior
 from tests.spde_prior import helpers
 
-pytestmark = pytest.mark.unit
-
 SINGLE_CASE = pytest.mark.parametrize("fem_case", ["1d_p1"], indirect=True)
 P1_CASES = pytest.mark.parametrize("fem_case", helpers.P1_CASE_IDS, indirect=True)
 CONSTANT_SHIFT = 1.7

@@ -13,8 +13,6 @@ import pytest
 from tests import notebook_helpers
 from tests.mcmc import helpers
 
-pytestmark = pytest.mark.integration
-
 # All notebooks use fixed seeds throughout (RNG, initial state), so their acceptance rates
 # and moment-recovery errors are exactly reproducible, not merely bounded -- like the optimization
 # tutorials' iteration counts. A loose relative tolerance absorbs BLAS/platform-dependent summation

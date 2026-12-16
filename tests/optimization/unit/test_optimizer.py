@@ -7,8 +7,6 @@ from ls_bayesian.common.logging import BaseLogger, LoggerSettings
 from ls_bayesian.optimization.optimizer import OptimizationHistory
 from tests.optimization import helpers
 
-pytestmark = pytest.mark.unit
-
 _ZERO_MODEL = helpers.ZeroModel()
 
 

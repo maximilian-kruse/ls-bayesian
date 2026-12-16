@@ -8,8 +8,6 @@ from ls_bayesian.mcmc.sampler import Sampler, SamplerSettings
 from ls_bayesian.mcmc.storage import MCMCStorage, NumpyStorage, ZarrStorage
 from tests.mcmc import helpers
 
-pytestmark = pytest.mark.integration
-
 _NUM_SAMPLES = 200
 
 

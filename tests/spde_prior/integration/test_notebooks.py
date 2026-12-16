@@ -13,8 +13,6 @@ import pytest
 from tests import notebook_helpers
 from tests.spde_prior import helpers
 
-pytestmark = pytest.mark.integration
-
 # Expressions evaluated in each notebook's final namespace, after all of its own cells have run.
 # Vector-valued results are reduced to their L2 norm, so that reference values below stay small
 # numeric literals rather than stored array data.

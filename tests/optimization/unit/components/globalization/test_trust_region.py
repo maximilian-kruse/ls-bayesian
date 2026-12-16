@@ -8,8 +8,6 @@ from ls_bayesian.optimization.components.globalization.trust_region import (
 )
 from tests.optimization import helpers
 
-pytestmark = pytest.mark.unit
-
 # Loss 0.5 |m|^2 (minimizer 0) at m = (1, 0): the step p = (-1, 0) reduces the loss by 0.5, and
 # p = (1, 0) increases it by 1.5. The ratio of actual to predicted reduction is therefore
 # controlled through the predicted reduction handed to the strategy.

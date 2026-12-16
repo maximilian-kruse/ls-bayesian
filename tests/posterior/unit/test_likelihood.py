@@ -6,8 +6,6 @@ from beartype.roar import BeartypeCallHintViolation
 from ls_bayesian.posterior import likelihood
 from tests.posterior import helpers
 
-pytestmark = pytest.mark.unit
-
 # Pure float64 linear-algebra identities, no discretization or statistical error: machine
 # precision is the only source of slack.
 LINEAR_ALGEBRA_RELATIVE_TOLERANCE = 1e-10

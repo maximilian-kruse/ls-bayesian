@@ -1,10 +1,7 @@
 import numpy as np
-import pytest
 
 from ls_bayesian.lowrank.gaussian import LowRankGaussian
 from tests.lowrank import helpers
-
-pytestmark = pytest.mark.integration
 
 
 # ==================================================================================================

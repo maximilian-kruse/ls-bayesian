@@ -1,9 +1,6 @@
 import numpy as np
-import pytest
 
 from tests.mcmc import helpers
-
-pytestmark = pytest.mark.unit
 
 
 # ==================================================================================================

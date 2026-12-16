@@ -8,8 +8,6 @@ from ls_bayesian.mcmc.algorithms.hmc import HMCAlgorithm
 from ls_bayesian.mcmc.measures import DifferentiableTargetMeasure, GaussianMeasure, MCMCModel
 from tests.mcmc import helpers
 
-pytestmark = pytest.mark.unit
-
 # Double-precision round-off accumulated over dense O(STATE_DIM) linear algebra on both sides.
 _DENSE_LINALG_RTOL = 1e-9
 

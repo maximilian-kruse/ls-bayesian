@@ -5,7 +5,6 @@ truncated CG inner solve against concrete objectives."""
 from typing import override
 
 import numpy as np
-import pytest
 
 from ls_bayesian.optimization.algorithms.newton_cg import NewtonCGSettings
 from ls_bayesian.optimization.components.globalization.generic import GlobalizationStrategy
@@ -14,8 +13,6 @@ from ls_bayesian.optimization.components.globalization.trust_region import (
     TrustRegionSettings,
 )
 from tests.optimization import helpers
-
-pytestmark = pytest.mark.integration
 
 DIMENSION = 8
 

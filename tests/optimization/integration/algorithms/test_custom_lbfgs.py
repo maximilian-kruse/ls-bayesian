@@ -22,8 +22,6 @@ from ls_bayesian.optimization.components.globalization.line_search import (
 )
 from tests.optimization import helpers
 
-pytestmark = pytest.mark.integration
-
 
 # ==================================================================================================
 def test_converges_to_quadratic_minimizer_under_weighted_inner_product(

@@ -10,8 +10,6 @@ from ls_bayesian.mcmc.algorithms.mala import MALAAlgorithm
 from ls_bayesian.mcmc.measures import MCMCModel
 from tests.mcmc import helpers
 
-pytestmark = pytest.mark.unit
-
 _GRADIENT_BASED_ALGORITHMS = {
     "mala": lambda model, step_width: MALAAlgorithm(model, step_width),
     "hmc": lambda model, step_width: HMCAlgorithm(model, step_width, num_steps=2),

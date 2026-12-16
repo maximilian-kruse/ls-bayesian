@@ -8,8 +8,6 @@ from ls_bayesian.mcmc.algorithm import MCMCAlgorithm
 from ls_bayesian.mcmc.diagnostics import compute_effective_sample_size
 from tests.mcmc import helpers
 
-pytestmark = pytest.mark.integration
-
 _NUM_STANDARD_ERRORS = 4  # ~3e-5 one-sided false-failure rate per coordinate under the CLT normal
 # approximation, with the effective sample size estimated from the chain itself.
 _BURN_IN = 1000

@@ -14,9 +14,6 @@ from ls_bayesian.lowrank.eigensolvers import (
 )
 from tests.lowrank import helpers
 
-pytestmark = pytest.mark.unit
-
-
 # ==================================================================================================
 
 

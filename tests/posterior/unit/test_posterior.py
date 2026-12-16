@@ -7,8 +7,6 @@ from ls_bayesian.common.logging import BaseLogger, LoggerSettings
 from ls_bayesian.posterior import posterior
 from tests.posterior import helpers
 
-pytestmark = pytest.mark.unit
-
 # Central differences are only accurate up to floating-point cancellation error, which grows as
 # the step size shrinks; this bound leaves headroom above that error for FINITE_DIFFERENCE_STEP.
 FINITE_DIFFERENCE_RELATIVE_TOLERANCE = 1e-6

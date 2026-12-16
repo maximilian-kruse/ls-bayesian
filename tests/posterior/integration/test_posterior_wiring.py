@@ -1,10 +1,7 @@
 import numpy as np
-import pytest
 
 from ls_bayesian.posterior import likelihood, posterior
 from tests.posterior import helpers
-
-pytestmark = pytest.mark.integration
 
 # Pure float64 linear-algebra identities, no discretization or statistical error: machine
 # precision is the only source of slack.

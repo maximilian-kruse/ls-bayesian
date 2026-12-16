@@ -4,8 +4,6 @@ import pytest
 from ls_bayesian.mcmc.preconditioning import Preconditioning
 from tests.mcmc import helpers
 
-pytestmark = pytest.mark.unit
-
 
 def _setup(seed: int) -> tuple[helpers.DenseGaussianMeasure, helpers.DenseGaussianMeasure]:
     """A reference $C$ and a distinct preconditioner $K$."""

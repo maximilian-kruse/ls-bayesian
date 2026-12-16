@@ -6,12 +6,9 @@ here before the reference-value comparison is even reached.
 """
 
 import numpy as np
-import pytest
 
 from tests import notebook_helpers
 from tests.posterior import helpers
-
-pytestmark = pytest.mark.integration
 
 # Expressions evaluated in the notebook's final namespace, after all of its own cells have run.
 RESULT_EXPRESSIONS = {

@@ -11,8 +11,6 @@ from ls_bayesian.mcmc.diagnostics import (
 from ls_bayesian.mcmc.storage import ZarrStorage
 from tests.mcmc.helpers import generate_ar1_chain
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 def direct_autocovariance(chain: np.ndarray) -> np.ndarray:

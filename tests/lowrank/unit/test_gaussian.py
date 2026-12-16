@@ -5,8 +5,6 @@ from ls_bayesian.lowrank.eigensolvers import GeneralizedEigenpairs
 from ls_bayesian.lowrank.gaussian import LowRankGaussian
 from tests.lowrank import helpers
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 def _truncated_formulas(

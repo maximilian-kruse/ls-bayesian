@@ -3,8 +3,6 @@ import pytest
 from ls_bayesian.optimization.algorithms.newton_cg import NewtonCGSettings
 from tests.optimization import helpers
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 def test_settings_reject_inverted_forcing_bounds() -> None:

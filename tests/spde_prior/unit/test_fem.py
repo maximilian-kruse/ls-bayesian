@@ -9,8 +9,6 @@ from mpi4py import MPI
 from ls_bayesian.spde_prior import fem
 from tests.spde_prior import helpers
 
-pytestmark = pytest.mark.unit
-
 
 # ==================================================================================================
 def field_values(field_name: str, coordinates: np.ndarray) -> np.ndarray:

@@ -17,8 +17,6 @@ from ls_bayesian.optimization.components.globalization.line_search import (
 from ls_bayesian.optimization.components.seed_scaling import BarzilaiBorweinSeedScalingSettings
 from tests.optimization import helpers
 
-pytestmark = pytest.mark.unit
-
 
 def _quadratic_loss(point: np.ndarray) -> float:
     return float(0.5 * point @ point)
