@@ -4,7 +4,12 @@ import numpy as np
 import pytest
 import zarr
 
-from ls_bayesian.mcmc.storage import NumpyStorage, ZarrStorage
+from ls_bayesian.mcmc.storage import (
+    NumpyStorage,
+    ZarrStorage,
+    iterate_sample_blocks,
+    read_columns,
+)
 
 
 # ==================================================================================================
@@ -219,3 +224,68 @@ def test_zarr_storage_rejects_non_positive_component_chunk_size(
 ) -> None:
     with pytest.raises(ValueError, match="component_chunk_size"):
         ZarrStorage(tmp_path, chunk_size=4, component_chunk_size=component_chunk_size)
+
+
+# ==================================================================================================
+def _make_samples(tmp_path: Path, use_zarr: bool) -> np.ndarray | zarr.Array:
+    values = np.arange(7 * 5, dtype=np.float64).reshape(7, 5)
+    if not use_zarr:
+        return values
+    storage = ZarrStorage(tmp_path, chunk_size=3, component_chunk_size=2)
+    for row in values:
+        storage.store(row)
+    return storage.values
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("use_zarr", [False, True])
+def test_iterate_sample_blocks_concatenates_to_the_samples_after_the_burn_in(
+    tmp_path: Path, use_zarr: bool
+) -> None:
+    samples = _make_samples(tmp_path, use_zarr)
+
+    blocks = list(iterate_sample_blocks(samples, burn_in=2, block_size=3))
+
+    assert [block.shape[0] for block in blocks] == [3, 2]
+    np.testing.assert_allclose(np.concatenate(blocks), np.asarray(samples)[2:])
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("burn_in", [-1, 7])
+def test_iterate_sample_blocks_rejects_burn_in_outside_the_samples(burn_in: int) -> None:
+    samples = np.zeros((7, 5))
+
+    with pytest.raises(ValueError, match="burn_in"):
+        next(iterate_sample_blocks(samples, burn_in=burn_in, block_size=3))
+
+
+# --------------------------------------------------------------------------------------------------
+def test_iterate_sample_blocks_rejects_non_positive_block_size() -> None:
+    from beartype.roar import BeartypeCallHintViolation
+
+    with pytest.raises(BeartypeCallHintViolation):
+        next(iterate_sample_blocks(np.zeros((7, 5)), burn_in=0, block_size=0))
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("use_zarr", [False, True])
+def test_read_columns_returns_the_selected_components_in_the_given_order(
+    tmp_path: Path, use_zarr: bool
+) -> None:
+    samples = _make_samples(tmp_path, use_zarr)
+
+    block = read_columns(samples, burn_in=3, components=np.array([4, 0, 2]))
+
+    np.testing.assert_allclose(block, np.asarray(samples)[3:][:, [4, 0, 2]])
+    assert block.dtype == np.float64
+    assert block.flags.c_contiguous
+
+
+# --------------------------------------------------------------------------------------------------
+def test_read_columns_rejects_components_outside_the_samples_and_bad_burn_in() -> None:
+    samples = np.zeros((7, 5))
+
+    with pytest.raises(ValueError, match="Component indices"):
+        read_columns(samples, burn_in=0, components=np.array([5]))
+    with pytest.raises(ValueError, match="burn_in"):
+        read_columns(samples, burn_in=7, components=np.array([0]))

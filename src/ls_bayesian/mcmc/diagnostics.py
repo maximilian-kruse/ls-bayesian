@@ -46,7 +46,7 @@ from arviz_stats.base import array_stats
 from scipy import fft
 
 from ls_bayesian.mcmc.measures import Vector
-from ls_bayesian.mcmc.storage import SampleArray
+from ls_bayesian.mcmc.storage import SampleArray, read_columns
 
 # Number of components whose full time series are loaded at once.
 _DEFAULT_COMPONENT_BLOCK_SIZE = 64
@@ -239,10 +239,10 @@ def _iterate_series_blocks(
     num_chain_samples, num_components = chains[0].shape
     num_samples = (num_chain_samples - burn_in) // (2 if split else 1)
     for first in range(0, num_components, component_block_size):
-        components = slice(first, min(first + component_block_size, num_components))
+        components = np.arange(first, min(first + component_block_size, num_components))
         series = []
         for chain in chains:
-            block = np.asarray(chain[burn_in:, components], dtype=np.float64)
+            block = read_columns(chain, burn_in, components)
             if split:
                 # The middle sample of an odd length is dropped, as in `arviz`.
                 series.extend([block[:num_samples], block[block.shape[0] - num_samples :]])

@@ -7,14 +7,20 @@ Classes:
     MCMCStorage: ABC interface for sample storage.
     NumpyStorage: In-memory storage.
     ZarrStorage: Chunked, disk-backed storage via Zarr.
+
+Functions:
+    iterate_sample_blocks: Blocks of consecutive samples of a `SampleArray`, all components.
+    read_columns: The samples of a subset of the components of a `SampleArray`.
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from pathlib import Path
-from typing import override
+from typing import Annotated, override
 
 import numpy as np
 import zarr
+from beartype.vale import Is
 
 from ls_bayesian.mcmc.measures import Vector
 
@@ -292,3 +298,71 @@ class ZarrStorage(MCMCStorage):
         )
         dataset.append(first_chunk)
         return dataset
+
+
+# ==================================================================================================
+def iterate_sample_blocks(
+    samples: SampleArray,
+    burn_in: int,
+    block_size: Annotated[int, Is[lambda value: value > 0]],
+) -> Iterator[np.ndarray[tuple[int, int], np.dtype[np.float64]]]:
+    """Iterate over blocks of consecutive samples after the burn-in, all components.
+
+    For statistics that are accumulated over the sample axis, such as means, so that a chain on disk
+    never has to fit in memory: only one block is read at a time.
+
+    Args:
+        samples (SampleArray): Samples, shape `(num_samples, num_components)`.
+        burn_in (int): Number of leading samples to skip.
+        block_size (int): Number of samples per block; the last block may be shorter.
+
+    Yields:
+        np.ndarray: A block of shape `(<= block_size, num_components)`, `float64`.
+
+    Raises:
+        ValueError: If `burn_in` is not in `[0, num_samples)`.
+    """
+    num_samples = samples.shape[0]
+    if not 0 <= burn_in < num_samples:
+        raise ValueError(f"burn_in must be in [0, {num_samples}), got {burn_in}.")
+    for first in range(burn_in, num_samples, block_size):
+        yield np.asarray(samples[first : min(first + block_size, num_samples)], dtype=np.float64)
+
+
+# --------------------------------------------------------------------------------------------------
+def read_columns(
+    samples: SampleArray,
+    burn_in: int,
+    components: np.ndarray[tuple[int], np.dtype[np.integer]],
+) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
+    """Read the samples after the burn-in of a subset of the components, in the given order.
+
+    For statistics of selected components of a chain on disk: a Zarr array reads only the chunks
+    that contain them.
+
+    Args:
+        samples (SampleArray): Samples, shape `(num_samples, num_components)`.
+        burn_in (int): Number of leading samples to skip.
+        components (np.ndarray): Integer component indices, shape `(num_selected,)`.
+
+    Returns:
+        np.ndarray: Shape `(num_samples - burn_in, num_selected)`, `float64`, C-contiguous.
+
+    Raises:
+        ValueError: If `burn_in` is not in `[0, num_samples)` or an index is outside the
+            components of `samples`.
+    """
+    num_samples, num_components = samples.shape
+    if not 0 <= burn_in < num_samples:
+        raise ValueError(f"burn_in must be in [0, {num_samples}), got {burn_in}.")
+    if components.size and (components.min() < 0 or components.max() >= num_components):
+        raise ValueError(
+            f"Component indices range over [{components.min()}, {components.max()}], but the "
+            f"samples have {num_components} components."
+        )
+    if isinstance(samples, zarr.Array):
+        block = samples.oindex[burn_in:, components]
+    else:
+        block = samples[burn_in:][:, components]
+    # C-contiguous for every backend, so that results do not depend on the memory layout
+    return np.ascontiguousarray(block, dtype=np.float64)
