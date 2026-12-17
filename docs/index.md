@@ -47,7 +47,7 @@ The environments add the dependencies of the subpackages as needed:
 :::{grid-item-card} {octicon}`stack;1.4em;card-icon` SPDE Prior
 :link: packages/spde_prior
 :link-type: doc
-:class-card: lsb-card
+:class-card: lsbayesian-card
 
 Gaussian priors on finite-element spaces, defined through a stochastic PDE.
 :::
@@ -55,7 +55,7 @@ Gaussian priors on finite-element spaces, defined through a stochastic PDE.
 :::{grid-item-card} {octicon}`graph;1.4em;card-icon` Posterior
 :link: packages/posterior
 :link-type: doc
-:class-card: lsb-card
+:class-card: lsbayesian-card
 
 The log posterior from a likelihood, a forward map and a prior, with adjoint derivatives.
 :::
@@ -63,7 +63,7 @@ The log posterior from a likelihood, a forward map and a prior, with adjoint der
 :::{grid-item-card} {octicon}`rocket;1.4em;card-icon` Optimization
 :link: packages/optimization
 :link-type: doc
-:class-card: lsb-card
+:class-card: lsbayesian-card
 
 MAP estimation with L-BFGS and Newton-CG, globalized by line search or trust region.
 :::
@@ -71,7 +71,7 @@ MAP estimation with L-BFGS and Newton-CG, globalized by line search or trust reg
 :::{grid-item-card} {octicon}`versions;1.4em;card-icon` Low-Rank Laplace
 :link: packages/lowrank
 :link-type: doc
-:class-card: lsb-card
+:class-card: lsbayesian-card
 
 The Gaussian approximation of the posterior from the dominant Hessian eigenpairs.
 :::
@@ -79,7 +79,7 @@ The Gaussian approximation of the posterior from the dominant Hessian eigenpairs
 :::{grid-item-card} {octicon}`iterations;1.4em;card-icon` MCMC
 :link: packages/mcmc
 :link-type: doc
-:class-card: lsb-card
+:class-card: lsbayesian-card
 
 Function-space pCN, MALA and HMC with preconditioning, storage and diagnostics.
 :::
