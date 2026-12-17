@@ -8,9 +8,9 @@ from typing import override
 
 import numpy as np
 
-from ls_bayesian.optimization.algorithms.custom_lbfgs import (
-    CustomLBFGSOptimizer,
-    CustomLBFGSSettings,
+from ls_bayesian.optimization.algorithms.cm_lbfgs import (
+    CMLBFGSOptimizer,
+    CMLBFGSSettings,
 )
 from ls_bayesian.optimization.algorithms.newton_cg import NewtonCGOptimizer, NewtonCGSettings
 from ls_bayesian.optimization.components.cautious_update import (
@@ -64,14 +64,14 @@ def strong_wolfe_globalization() -> LineSearchGlobalization:
 
 
 # --------------------------------------------------------------------------------------------------
-def custom_lbfgs_optimizer(
+def cm_lbfgs_optimizer(
     globalization: StepSizeGlobalizationStrategy,
-    settings: CustomLBFGSSettings | None = None,
+    settings: CMLBFGSSettings | None = None,
     acceptance_strategy: CorrectionPairAcceptanceStrategy | None = None,
-) -> CustomLBFGSOptimizer:
+) -> CMLBFGSOptimizer:
     """L-BFGS with cautious updating and Barzilai-Borwein seed scaling, unless overridden."""
-    return CustomLBFGSOptimizer(
-        settings or CustomLBFGSSettings(),
+    return CMLBFGSOptimizer(
+        settings or CMLBFGSSettings(),
         globalization,
         acceptance_strategy or CautiousUpdateStrategy(CautiousUpdateSettings()),
         BarzilaiBorweinSeedScaling(BarzilaiBorweinSeedScalingSettings()),
@@ -119,7 +119,7 @@ class LinearModel(OptimizationModel):
 
     The gradient $c$ is constant, so the gradient difference between any two iterates is exactly
     zero: used to engineer a correction pair with exactly zero curvature $(s, y) = 0$, to exercise
-    `CustomLBFGSOptimizer`'s handling of a non-positive-curvature pair accepted by a permissive
+    `CMLBFGSOptimizer`'s handling of a non-positive-curvature pair accepted by a permissive
     acceptance strategy.
     """
 
@@ -402,6 +402,6 @@ class FakeOptimizer(BaseOptimizer):
 # ==================================================================================================
 OPTIMIZATION_EXAMPLES_DIR = notebook_helpers.REPO_ROOT / "examples" / "optimization"
 SCIPY_LBFGS_NOTEBOOK = OPTIMIZATION_EXAMPLES_DIR / "scipy_lbfgsb.ipynb"
-CUSTOM_LBFGS_NOTEBOOK = OPTIMIZATION_EXAMPLES_DIR / "custom_lbfgs.ipynb"
+CM_LBFGS_NOTEBOOK = OPTIMIZATION_EXAMPLES_DIR / "cm_lbfgs.ipynb"
 NEWTON_CG_NOTEBOOK = OPTIMIZATION_EXAMPLES_DIR / "newton_cg.ipynb"
 NOTEBOOK_EXECUTION_TIMEOUT_SECONDS = 120

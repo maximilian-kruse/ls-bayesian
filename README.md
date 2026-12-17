@@ -46,7 +46,7 @@ For a first example, see the tutorial notebooks under [`examples`](examples), wh
 | --- | --- |
 | `prior` | [`builder`](examples/prior/builder.ipynb), [`components`](examples/prior/components.ipynb) |
 | `posterior` | [`posterior`](examples/posterior/posterior.ipynb) |
-| `optimization` | [`scipy_lbfgsb`](examples/optimization/scipy_lbfgsb.ipynb), [`custom_lbfgs`](examples/optimization/custom_lbfgs.ipynb), [`newton_cg`](examples/optimization/newton_cg.ipynb) |
+| `optimization` | [`scipy_lbfgsb`](examples/optimization/scipy_lbfgsb.ipynb), [`cm_lbfgs`](examples/optimization/cm_lbfgs.ipynb), [`newton_cg`](examples/optimization/newton_cg.ipynb) |
 | `lowrank` | [`lowrank_gaussian`](examples/lowrank/lowrank_gaussian.ipynb) |
 | `mcmc` | [`pcn`](examples/mcmc/pcn.ipynb), [`mala`](examples/mcmc/mala.ipynb), [`hmc`](examples/mcmc/hmc.ipynb) |
 

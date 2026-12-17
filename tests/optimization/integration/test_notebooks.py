@@ -17,9 +17,9 @@ SCIPY_LBFGS_RESULT_EXPRESSIONS = {
     "final_loss": "float(result.loss_history[-1])",
     "distance_to_minimizer": "float(np.linalg.norm(result.result - minimizer))",
 }
-# Expressions evaluated in the custom_lbfgs notebook's final namespace: one result per inner
+# Expressions evaluated in the cm_lbfgs notebook's final namespace: one result per inner
 # product (Euclidean vs. Hessian-matched).
-CUSTOM_LBFGS_RESULT_EXPRESSIONS = {
+CM_LBFGS_RESULT_EXPRESSIONS = {
     "euclidean_num_iterations": "int(result_euclidean.num_iterations)",
     "natural_num_iterations": "int(result_natural.num_iterations)",
     "euclidean_final_loss": "float(result_euclidean.loss_history[-1])",
@@ -50,7 +50,7 @@ SCIPY_LBFGS_REFERENCE_VALUES = {
     "success": True,
     "num_iterations": 56,
 }
-CUSTOM_LBFGS_REFERENCE_VALUES = {
+CM_LBFGS_REFERENCE_VALUES = {
     "euclidean_num_iterations": 10,
     # The Hessian-matched inner product makes the two-loop recursion's identity seed reduce to the
     # exact Newton direction on this quadratic objective, converging in a single Armijo-accepted
@@ -74,10 +74,10 @@ NEWTON_CG_GRADIENT_NORM_BOUND = 1e-8
 # reproducible regression values comparable via relative tolerance.
 SCIPY_LBFGS_FINAL_LOSS_BOUND = 1e-12
 SCIPY_LBFGS_DISTANCE_BOUND = 1e-6
-CUSTOM_LBFGS_EUCLIDEAN_FINAL_LOSS_BOUND = 1e-12
-CUSTOM_LBFGS_EUCLIDEAN_DISTANCE_BOUND = 1e-6
-CUSTOM_LBFGS_NATURAL_FINAL_LOSS_BOUND = 1e-15
-CUSTOM_LBFGS_NATURAL_DISTANCE_BOUND = 1e-10
+CM_LBFGS_EUCLIDEAN_FINAL_LOSS_BOUND = 1e-12
+CM_LBFGS_EUCLIDEAN_DISTANCE_BOUND = 1e-6
+CM_LBFGS_NATURAL_FINAL_LOSS_BOUND = 1e-15
+CM_LBFGS_NATURAL_DISTANCE_BOUND = 1e-10
 
 
 # ==================================================================================================
@@ -96,29 +96,29 @@ def test_scipy_lbfgs_tutorial_notebook_runs_and_converges() -> None:
 
 
 # --------------------------------------------------------------------------------------------------
-def test_custom_lbfgs_tutorial_notebook_runs_and_converges() -> None:
-    """Execute the custom_lbfgs tutorial notebook and check both runs' convergence results, and
+def test_cm_lbfgs_tutorial_notebook_runs_and_converges() -> None:
+    """Execute the cm_lbfgs tutorial notebook and check both runs' convergence results, and
     that the Hessian-matched inner product converges in strictly fewer iterations than the
     Euclidean one."""
     result_values = notebook_helpers.execute_notebook_and_extract_values(
-        helpers.CUSTOM_LBFGS_NOTEBOOK,
-        CUSTOM_LBFGS_RESULT_EXPRESSIONS,
+        helpers.CM_LBFGS_NOTEBOOK,
+        CM_LBFGS_RESULT_EXPRESSIONS,
         timeout_seconds=helpers.NOTEBOOK_EXECUTION_TIMEOUT_SECONDS,
     )
 
     assert (
         result_values["euclidean_num_iterations"]
-        == CUSTOM_LBFGS_REFERENCE_VALUES["euclidean_num_iterations"]
+        == CM_LBFGS_REFERENCE_VALUES["euclidean_num_iterations"]
     )
     assert (
         result_values["natural_num_iterations"]
-        == CUSTOM_LBFGS_REFERENCE_VALUES["natural_num_iterations"]
+        == CM_LBFGS_REFERENCE_VALUES["natural_num_iterations"]
     )
     assert result_values["natural_num_iterations"] < result_values["euclidean_num_iterations"]
-    assert result_values["euclidean_final_loss"] < CUSTOM_LBFGS_EUCLIDEAN_FINAL_LOSS_BOUND
-    assert result_values["natural_final_loss"] < CUSTOM_LBFGS_NATURAL_FINAL_LOSS_BOUND
-    assert result_values["euclidean_distance_to_minimizer"] < CUSTOM_LBFGS_EUCLIDEAN_DISTANCE_BOUND
-    assert result_values["natural_distance_to_minimizer"] < CUSTOM_LBFGS_NATURAL_DISTANCE_BOUND
+    assert result_values["euclidean_final_loss"] < CM_LBFGS_EUCLIDEAN_FINAL_LOSS_BOUND
+    assert result_values["natural_final_loss"] < CM_LBFGS_NATURAL_FINAL_LOSS_BOUND
+    assert result_values["euclidean_distance_to_minimizer"] < CM_LBFGS_EUCLIDEAN_DISTANCE_BOUND
+    assert result_values["natural_distance_to_minimizer"] < CM_LBFGS_NATURAL_DISTANCE_BOUND
 
 
 # --------------------------------------------------------------------------------------------------

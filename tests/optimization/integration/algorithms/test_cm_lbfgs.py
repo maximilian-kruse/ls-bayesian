@@ -1,4 +1,4 @@
-r"""Integration tests for `CustomLBFGSOptimizer.run()`: these drive the full iterative loop,
+r"""Integration tests for `CMLBFGSOptimizer.run()`: these drive the full iterative loop,
 composing the optimizer with a real line search and update-acceptance strategy against concrete
 objectives, rather than exercising any single component in isolation.
 """
@@ -6,8 +6,8 @@ objectives, rather than exercising any single component in isolation.
 import numpy as np
 import pytest
 
-from ls_bayesian.optimization.algorithms.custom_lbfgs import (
-    CustomLBFGSSettings,
+from ls_bayesian.optimization.algorithms.cm_lbfgs import (
+    CMLBFGSSettings,
 )
 from ls_bayesian.optimization.components.cautious_update import (
     AlwaysAcceptStrategy,
@@ -32,9 +32,9 @@ def test_converges_to_quadratic_minimizer_under_weighted_inner_product(
     `helpers.QuadraticModel`'s docstring): this checks the optimizer actually uses the model's
     non-Euclidean geometry rather than silently falling back to a Euclidean one."""
     gradient_norm_tolerance = 1e-8
-    optimizer = helpers.custom_lbfgs_optimizer(
+    optimizer = helpers.cm_lbfgs_optimizer(
         step_size_globalization,
-        CustomLBFGSSettings(
+        CMLBFGSSettings(
             maximum_num_iterations=200, gradient_norm_tolerance=gradient_norm_tolerance
         ),
     )
@@ -61,9 +61,9 @@ def test_converges_on_rosenbrock_with_euclidean_space(
     model, this backend should also converge to the known minimizer, whichever step-size
     globalization it is given."""
     gradient_norm_tolerance = 1e-6
-    optimizer = helpers.custom_lbfgs_optimizer(
+    optimizer = helpers.cm_lbfgs_optimizer(
         step_size_globalization,
-        CustomLBFGSSettings(
+        CMLBFGSSettings(
             maximum_num_iterations=500, gradient_norm_tolerance=gradient_norm_tolerance
         ),
     )
@@ -83,9 +83,9 @@ def test_converges_on_rosenbrock_with_euclidean_space(
 def test_stops_at_maximum_num_iterations_when_not_converged(
     step_size_globalization: StepSizeGlobalizationStrategy,
 ) -> None:
-    optimizer = helpers.custom_lbfgs_optimizer(
+    optimizer = helpers.cm_lbfgs_optimizer(
         step_size_globalization,
-        CustomLBFGSSettings(maximum_num_iterations=1, gradient_norm_tolerance=1e-12),
+        CMLBFGSSettings(maximum_num_iterations=1, gradient_norm_tolerance=1e-12),
     )
     initial_guess = np.array([-1.2, 1.0])
     model = helpers.RosenbrockModel()
@@ -100,8 +100,8 @@ def test_stops_at_maximum_num_iterations_when_not_converged(
 def test_zero_iterations_when_initial_guess_already_converged(
     step_size_globalization: StepSizeGlobalizationStrategy,
 ) -> None:
-    optimizer = helpers.custom_lbfgs_optimizer(
-        step_size_globalization, CustomLBFGSSettings(gradient_norm_tolerance=1e-6)
+    optimizer = helpers.cm_lbfgs_optimizer(
+        step_size_globalization, CMLBFGSSettings(gradient_norm_tolerance=1e-6)
     )
     minimizer = np.zeros(2)
     model = helpers.QuadraticModel(np.eye(2), minimizer)
@@ -119,7 +119,7 @@ def test_raises_on_non_positive_curvature_pair_accepted_by_a_permissive_strategy
     objective, the gradient never changes between iterates, so the very first correction pair has
     exactly zero curvature $(s, y) = 0$: the optimizer must reject it explicitly rather than
     letting `1.0 / (s, y)` raise `ZeroDivisionError`."""
-    optimizer = helpers.custom_lbfgs_optimizer(
+    optimizer = helpers.cm_lbfgs_optimizer(
         helpers.armijo_globalization(), acceptance_strategy=AlwaysAcceptStrategy()
     )
     model = helpers.LinearModel(np.array([1.0, 1.0]))
@@ -134,14 +134,14 @@ def test_line_search_failure_returns_last_accepted_iterate_without_success() -> 
     iterate (consistent with the recorded history), `success` is `False`, and the failed iteration
     is neither counted nor recorded."""
     num_successful_iterations = 2
-    optimizer = helpers.custom_lbfgs_optimizer(
+    optimizer = helpers.cm_lbfgs_optimizer(
         LineSearchGlobalization(
             helpers.FailingAfterLineSearch(
                 ArmijoBacktrackingLineSearch(ArmijoBacktrackingLineSearchSettings()),
                 num_successful_calls=num_successful_iterations,
             )
         ),
-        CustomLBFGSSettings(maximum_num_iterations=100, gradient_norm_tolerance=1e-12),
+        CMLBFGSSettings(maximum_num_iterations=100, gradient_norm_tolerance=1e-12),
     )
     model = helpers.QuadraticModel(np.diag([1.0, 4.0, 9.0]), minimizer=np.zeros(3))
     initial_guess = np.random.default_rng(3).normal(size=3)
@@ -168,8 +168,8 @@ def test_gradient_is_not_evaluated_twice_at_an_accepted_point(
 ) -> None:
     rng = np.random.default_rng(5)
     model = helpers.GradientRecordingModel(helpers.random_spd_matrix(rng, 6), rng.random(6))
-    optimizer = helpers.custom_lbfgs_optimizer(
-        step_size_globalization, CustomLBFGSSettings(gradient_norm_tolerance=1e-8)
+    optimizer = helpers.cm_lbfgs_optimizer(
+        step_size_globalization, CMLBFGSSettings(gradient_norm_tolerance=1e-8)
     )
 
     optimizer.run(np.zeros(6), model)

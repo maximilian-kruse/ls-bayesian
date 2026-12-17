@@ -313,7 +313,7 @@ def test_strong_wolfe_step_avoids_the_degenerate_gamma_armijo_accepts() -> None:
     curvature $\delta$ and a quartic term $\mu$ that only grows significant further out,
     `ArmijoBacktrackingLineSearch` accepts its very first trial step (full step, well within the
     near-flat region), producing a correction pair whose implied Barzilai-Borwein-style
-    $\gamma=(s,y)/(y,y)$ is wildly outside `CustomLBFGSSettings`' default `[gamma_min, gamma_max]`
+    $\gamma=(s,y)/(y,y)$ is wildly outside `CMLBFGSSettings`' default `[gamma_min, gamma_max]`
     clamp range. `StrongWolfeLineSearch`'s curvature condition forces it to keep searching past
     that point (into the higher-curvature region), landing on a step whose implied $\gamma$ is
     unremarkable."""

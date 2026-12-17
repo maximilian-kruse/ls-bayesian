@@ -2,10 +2,10 @@ import numpy as np
 import pytest
 from beartype.roar import BeartypeCallHintViolation
 
-from ls_bayesian.optimization.algorithms.custom_lbfgs import (
+from ls_bayesian.optimization.algorithms.cm_lbfgs import (
+    CMLBFGSOptimizer,
+    CMLBFGSSettings,
     CorrectionPairStore,
-    CustomLBFGSOptimizer,
-    CustomLBFGSSettings,
 )
 from ls_bayesian.optimization.components.cautious_update import (
     CautiousUpdateSettings,
@@ -42,7 +42,7 @@ def test_store_iterates_in_both_documented_orders() -> None:
 
 # ==================================================================================================
 def test_two_loop_recursion_with_no_pairs_is_steepest_descent() -> None:
-    optimizer = helpers.custom_lbfgs_optimizer(helpers.armijo_globalization())
+    optimizer = helpers.cm_lbfgs_optimizer(helpers.armijo_globalization())
     store = CorrectionPairStore(memory_size=5)
     gradient = np.array([1.0, -2.0, 3.0])
     model = helpers.ZeroModel()
@@ -60,7 +60,7 @@ def test_two_loop_recursion_matches_closed_form_bfgs_update_with_one_pair() -> N
     inverse-Hessian update `H_1 = (I - rho s y^T) H_0 (I - rho y s^T) + rho s s^T` applied to the
     gradient; this test checks that equivalence directly against the closed-form matrix, in the
     Euclidean inner product for an independently-computable reference."""
-    optimizer = helpers.custom_lbfgs_optimizer(helpers.armijo_globalization())
+    optimizer = helpers.cm_lbfgs_optimizer(helpers.armijo_globalization())
     model = helpers.ZeroModel()
     state_difference = np.array([1.0, 0.5])
     gradient_difference = np.array([0.3, 0.8])
@@ -88,8 +88,8 @@ def test_two_loop_recursion_matches_closed_form_bfgs_update_with_one_pair() -> N
 # --------------------------------------------------------------------------------------------------
 def test_trust_region_globalization_is_not_accepted() -> None:
     with pytest.raises(BeartypeCallHintViolation):
-        CustomLBFGSOptimizer(
-            CustomLBFGSSettings(),
+        CMLBFGSOptimizer(
+            CMLBFGSSettings(),
             TrustRegionGlobalization(),  # type: ignore[arg-type]
             CautiousUpdateStrategy(CautiousUpdateSettings()),
             BarzilaiBorweinSeedScaling(BarzilaiBorweinSeedScalingSettings()),

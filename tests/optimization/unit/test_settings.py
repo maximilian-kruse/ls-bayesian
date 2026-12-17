@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from beartype.roar import BeartypeCallHintViolation
 
-from ls_bayesian.optimization.algorithms.custom_lbfgs import CustomLBFGSSettings
+from ls_bayesian.optimization.algorithms.cm_lbfgs import CMLBFGSSettings
 from ls_bayesian.optimization.algorithms.newton_cg import NewtonCGSettings
 from ls_bayesian.optimization.algorithms.scipy_lbfgs_b import ScipyLBFGSBSettings
 from ls_bayesian.optimization.components.cautious_update import CautiousUpdateSettings
@@ -27,9 +27,9 @@ from ls_bayesian.optimization.components.truncated_cg import TruncatedCGSettings
         (ScipyLBFGSBSettings, {"maximum_num_iterations": 0}),
         (ScipyLBFGSBSettings, {"relative_gradient_tolerance": 0.0}),
         (ScipyLBFGSBSettings, {"max_line_search_steps": 0}),
-        (CustomLBFGSSettings, {"memory_size": 0}),
-        (CustomLBFGSSettings, {"maximum_num_iterations": 0}),
-        (CustomLBFGSSettings, {"gradient_norm_tolerance": -1e-6}),
+        (CMLBFGSSettings, {"memory_size": 0}),
+        (CMLBFGSSettings, {"maximum_num_iterations": 0}),
+        (CMLBFGSSettings, {"gradient_norm_tolerance": -1e-6}),
         (NewtonCGSettings, {"maximum_num_iterations": 0}),
         (NewtonCGSettings, {"gradient_norm_tolerance": 0.0}),
         (NewtonCGSettings, {"maximum_forcing_term": 1.0}),  # the forcing term lies in (0, 1)
@@ -66,7 +66,7 @@ def test_strong_wolfe_requires_curvature_constant_above_sufficient_decrease_cons
 def test_defaults_are_valid() -> None:
     for settings_class in (
         ScipyLBFGSBSettings,
-        CustomLBFGSSettings,
+        CMLBFGSSettings,
         NewtonCGSettings,
         TruncatedCGSettings,
         CautiousUpdateSettings,

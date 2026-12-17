@@ -30,7 +30,7 @@ test helpers) wire concrete pieces together.
   `evaluate_gauss_newton_hessian_vector_product` gives `J^T (grad^2 Phi) J v` of the likelihood
   part (the exact Hessian product stays unimplemented).
 - `optimization/`: `BaseOptimizer` (template over `_run_impl`) on `OptimizationModel`;
-  L-BFGS variants built from strategy components; `CustomLBFGSOptimizer` accepts only a
+  L-BFGS variants built from strategy components; `CMLBFGSOptimizer` accepts only a
   `StepSizeGlobalizationStrategy` (whitelisted by type, no trust region). `NewtonCGOptimizer` (`algorithms/newton_cg.py`)
   is a truncated Newton method: `components/truncated_cg.py` solves `H p = -g` in the model's
   inner product from `OptimizationModel.evaluate_hessian_vector_product` (a Riesz representer),

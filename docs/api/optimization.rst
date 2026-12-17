@@ -8,7 +8,7 @@ Optimization API
    ls_bayesian.optimization.model
    ls_bayesian.optimization.optimizer
    ls_bayesian.optimization.algorithms.scipy_lbfgs_b
-   ls_bayesian.optimization.algorithms.custom_lbfgs
+   ls_bayesian.optimization.algorithms.cm_lbfgs
    ls_bayesian.optimization.algorithms.newton_cg
    ls_bayesian.optimization.components.globalization.generic
    ls_bayesian.optimization.components.globalization.line_search

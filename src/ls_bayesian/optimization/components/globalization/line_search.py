@@ -404,7 +404,7 @@ class StrongWolfeLineSearch(LineSearchStrategy):
     -- roughly doubling the per-trial cost of this search relative to Armijo's, in exchange for a
     structural guarantee that the accepted step's gradient has genuinely reduced curvature-wise,
     not merely produced a lower loss value. This is what prevents
-    `CustomLBFGSOptimizer._two_loop_recursion`'s Barzilai-Borwein-style seed scaling from ever
+    `CMLBFGSOptimizer._two_loop_recursion`'s Barzilai-Borwein-style seed scaling from ever
     seeing a correction pair with a pathologically small $\|\mathbf{y}\|^2$ relative to
     $(\mathbf{s},\mathbf{y})$: `ArmijoBacktrackingLineSearch` (sufficient decrease only, no
     curvature condition) can accept exactly such a step.

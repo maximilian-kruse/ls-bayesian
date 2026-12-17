@@ -4,8 +4,8 @@ Classes:
     CorrectionPair: One correction pair $(s_i, y_i, \rho_i)$ of the limited-memory Hessian
         approximation.
     CorrectionPairStore: Bounded FIFO memory of the last $M$ correction pairs.
-    CustomLBFGSSettings: Settings for `CustomLBFGSOptimizer`.
-    CustomLBFGSOptimizer: L-BFGS with cautious updating, generalized to an arbitrary inner
+    CMLBFGSSettings: Settings for `CMLBFGSOptimizer`.
+    CMLBFGSOptimizer: L-BFGS with cautious updating, generalized to an arbitrary inner
         product.
 """
 
@@ -120,8 +120,8 @@ class CorrectionPairStore:
 
 # ==================================================================================================
 @dataclass
-class CustomLBFGSSettings:
-    r"""Settings for `CustomLBFGSOptimizer`.
+class CMLBFGSSettings:
+    r"""Settings for `CMLBFGSOptimizer`.
 
     The field constraints are validated on initialization.
 
@@ -142,7 +142,7 @@ class CustomLBFGSSettings:
 
 
 # ==================================================================================================
-class CustomLBFGSOptimizer(BaseOptimizer):
+class CMLBFGSOptimizer(BaseOptimizer):
     r"""L-BFGS with cautious updating, generalized to an arbitrary inner-product space.
 
     Combines the two-loop recursion, an injected globalization strategy (e.g.
@@ -168,13 +168,13 @@ class CustomLBFGSOptimizer(BaseOptimizer):
     radius, so strategies with a trust region are not accepted.
 
     This class adds `maximum_num_iterations` and `gradient_norm_tolerance` (Sec.
-    `CustomLBFGSSettings`) as explicit stopping criteria.
+    `CMLBFGSSettings`) as explicit stopping criteria.
     """
 
     # ----------------------------------------------------------------------------------------------
     def __init__(
         self,
-        settings: CustomLBFGSSettings,
+        settings: CMLBFGSSettings,
         globalization: StepSizeGlobalizationStrategy,
         acceptance_strategy: CorrectionPairAcceptanceStrategy,
         seed_scaling_strategy: SeedScalingStrategy,
@@ -184,7 +184,7 @@ class CustomLBFGSOptimizer(BaseOptimizer):
         r"""Initialize the optimizer.
 
         Args:
-            settings (CustomLBFGSSettings): Settings for the optimizer.
+            settings (CMLBFGSSettings): Settings for the optimizer.
             globalization (StepSizeGlobalizationStrategy): How the step size along the proposed
                 direction is chosen, e.g. `LineSearchGlobalization`.
             acceptance_strategy (CorrectionPairAcceptanceStrategy): Correction-pair acceptance

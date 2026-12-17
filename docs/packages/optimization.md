@@ -9,7 +9,7 @@ safe by a line search or, for Newton-CG, a trust region.
 :caption: Tutorials
 
 /tutorials/optimization/scipy_lbfgsb
-/tutorials/optimization/custom_lbfgs
+/tutorials/optimization/cm_lbfgs
 /tutorials/optimization/newton_cg
 ```
 

@@ -24,7 +24,7 @@ from ls_bayesian.optimization.model import OptimizationModel
 class SeedScalingStrategy(ABC):
     r"""ABC interface for scaling the L-BFGS two-loop recursion's seed-operator output.
 
-    `CustomLBFGSOptimizer._two_loop_recursion` computes $\mathbf{r} = \gamma_k
+    `CMLBFGSOptimizer._two_loop_recursion` computes $\mathbf{r} = \gamma_k
     \mathbf{H}_k^0\mathbf{q}$, i.e. the injected `SeedOperator`'s output, scaled by whatever this
     strategy returns.
 
