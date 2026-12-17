@@ -1,4 +1,4 @@
-r"""Convergence diagnostics for real-valued MCMC chains: autocorrelation time, ESS and R-hat.
+r"""Convergence diagnostics for real-valued MCMC chains: autocorrelation, ESS and R-hat.
 
 The effective sample size and $\widehat R$ are those of Vehtari et al. (2021), "Rank-normalization,
 folding, and localization: An improved $\widehat R$ for assessing convergence of MCMC", computed by
@@ -15,9 +15,8 @@ $$
 $$
 
 with the integrated autocorrelation time $\hat\tau = -1 + 2\sum_k \hat\rho_k$ summed over Geyer's
-(1992) initial monotone positive sequence of lag pairs. `arviz_stats` has no autocorrelation time as
-a function of the lag; `compute_autocorrelation_time` computes the partial sums of the same
-$\hat\rho_k$ itself.
+(1992) initial monotone positive sequence of lag pairs. `arviz_stats` has no autocorrelation as
+a function of the lag; `compute_autocorrelation` returns the same $\hat\rho_k$ itself.
 
 Every diagnostic takes a sequence of chains of shape `(num_samples, num_components)`, one array per
 chain; a single chain is `[chain]`. With `split=True` (the default), each chain is first cut into
@@ -34,7 +33,7 @@ Not provided: the rank-normalized bulk/tail ESS and $\widehat R$ of Vehtari et a
 ranks of every component of all chains.
 
 Functions:
-    compute_autocorrelation_time: Integrated autocorrelation time as a function of the lag.
+    compute_autocorrelation: Autocorrelation as a function of the lag.
     compute_effective_sample_size: Effective sample size.
     compute_r_hat: Potential scale reduction factor $\widehat R$.
 """
@@ -58,19 +57,19 @@ _MINIMUM_NUM_SAMPLES_PER_CHAIN = 4
 
 
 # ==================================================================================================
-def compute_autocorrelation_time(
+def compute_autocorrelation(
     chains: Sequence[SampleArray],
     burn_in: int = 0,
     split: bool = True,
     component_block_size: int | None = None,
 ) -> np.ndarray[tuple[int, int], np.dtype[np.float64]]:
-    r"""Compute the integrated autocorrelation time as a function of the lag.
+    r"""Compute the autocorrelation $\hat\rho_k$ as a function of the lag $k$.
 
-    The partial sums $\hat\tau(K) = -1 + 2\sum_{k=0}^{K}\hat\rho_k$ of the pooled autocorrelation
-    estimate (see the module docstring), without the truncation of
-    `compute_effective_sample_size`. For a converged estimate, $\hat\tau(K)$ levels off at the
-    autocorrelation time; it keeps drifting (and eventually adds noise) if the chains are too short
-    for it.
+    The pooled autocorrelation estimate of Vehtari et al. (2021) (see the module docstring), with
+    $\hat\rho_0 = 1$, at all lags and without the truncation of `compute_effective_sample_size`.
+    For a single unsplit chain, $\hat\rho_k = \hat c_k / \hat c_0 - 1/(N-1)$ (the second term is
+    the bias correction of the pooled estimator); the integrated autocorrelation time follows as
+    $\hat\tau = -1 + 2\sum_k \hat\rho_k$. The estimate becomes noisy at lags comparable to $N$.
 
     Args:
         chains (Sequence[SampleArray]): Chains of equal shape `(num_samples, num_components)`.
@@ -81,18 +80,16 @@ def compute_autocorrelation_time(
             `_DEFAULT_COMPONENT_BLOCK_SIZE`.
 
     Returns:
-        np.ndarray: $\hat\tau(K)$ for all lags $K = 0, \dots, N - 1$ of a (half-)chain, shape
+        np.ndarray: $\hat\rho_k$ for all lags $k = 0, \dots, N - 1$ of a (half-)chain, shape
             `(num_samples, num_components)`.
 
     Raises:
         ValueError: As `compute_effective_sample_size`.
     """
-
-    def time_by_lag(stack: np.ndarray) -> np.ndarray:
-        return -1.0 + 2.0 * np.cumsum(_compute_pooled_autocorrelation(stack), axis=0)
-
     _validate_chains(chains, burn_in, split)
-    return _map_over_component_blocks(chains, burn_in, split, component_block_size, time_by_lag)
+    return _map_over_component_blocks(
+        chains, burn_in, split, component_block_size, _compute_pooled_autocorrelation
+    )
 
 
 # ==================================================================================================

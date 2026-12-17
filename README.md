@@ -14,7 +14,7 @@ ls-bayesian is a modular Python toolbox for Bayesian inverse problems with param
 - **Posterior** (`posterior`): the negative log posterior from a likelihood, a parameter-to-solution map and a prior, with cached forward and adjoint solves, the gradient, and Gauss-Newton Hessian-vector products.
 - **Optimization** (`optimization`): MAP estimation with L-BFGS (SciPy or a custom implementation in an arbitrary inner product) and the truncated Newton-CG method, globalized by a line search or a trust region, all working in the Cameron-Martin geometry of the prior.
 - **Low-rank Laplace approximation** (`lowrank`): dominant eigenpairs of the Gauss-Newton Hessian relative to the prior precision (Lanczos, randomized double-pass and single-pass solvers), giving the covariance, samples, pointwise variance and log-determinant of the Gaussian posterior approximation.
-- **Function-space MCMC** (`mcmc`): pCN, MALA and HMC with an optional fixed preconditioner, Zarr storage of long chains, and diagnostics (autocorrelation time, effective sample size, $\hat R$) that read chains block by block.
+- **Function-space MCMC** (`mcmc`): pCN, MALA and HMC with an optional fixed preconditioner, Zarr storage of long chains, and diagnostics (autocorrelation, effective sample size, $\hat R$) that read chains block by block.
 - **Strategy-based design**: line searches, globalizations, eigensolvers, orthonormalizations and preconditioners are components that you can exchange, and the algorithms are documented with the mathematics and the papers they follow.
 
 > [!NOTE]

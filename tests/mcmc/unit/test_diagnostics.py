@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from ls_bayesian.mcmc.diagnostics import (
-    compute_autocorrelation_time,
+    compute_autocorrelation,
     compute_effective_sample_size,
     compute_r_hat,
 )
@@ -25,7 +25,7 @@ def direct_autocovariance(chain: np.ndarray) -> np.ndarray:
 
 # ==================================================================================================
 @pytest.mark.parametrize("split", [False, True])
-def test_autocorrelation_time_by_lag_is_the_partial_sum_of_the_pooled_autocorrelation(
+def test_autocorrelation_by_lag_matches_the_pooled_estimator(
     split: bool,
 ) -> None:
     """For one unsplit chain, $\\rho_k = c_k / c_0 - 1/(N-1)$ (Vehtari et al., 2021)."""
@@ -40,20 +40,20 @@ def test_autocorrelation_time_by_lag_is_the_partial_sum_of_the_pooled_autocorrel
     rho = 1.0 - (within - mean_autocovariance) / total
     rho[0] = 1.0
 
-    result = compute_autocorrelation_time([chain], split=split)
+    result = compute_autocorrelation([chain], split=split)
 
-    np.testing.assert_allclose(result, -1.0 + 2.0 * np.cumsum(rho, axis=0), atol=1e-10)
+    np.testing.assert_allclose(result, rho, atol=1e-10)
 
 
 # --------------------------------------------------------------------------------------------------
-def test_autocorrelation_time_by_lag_levels_off_at_the_analytic_value() -> None:
+def test_autocorrelation_of_ar1_chain_decays_geometrically() -> None:
     coefficient = 0.8
     chain = generate_ar1_chain(coefficient, 400_000, 1, np.random.default_rng(17))
 
-    result = compute_autocorrelation_time([chain])[:101]
+    result = compute_autocorrelation([chain])[:11, 0]
 
-    np.testing.assert_allclose(result[-1, 0], (1 + coefficient) / (1 - coefficient), rtol=0.08)
-    assert result[1, 0] < result[10, 0] < result[50, 0]
+    assert result[0] == 1.0
+    np.testing.assert_allclose(result, coefficient ** np.arange(11), atol=0.02)
 
 
 # ==================================================================================================
@@ -82,8 +82,8 @@ def test_diagnostics_do_not_depend_on_the_component_block_size() -> None:
         compute_r_hat(chains, component_block_size=2), compute_r_hat(chains, component_block_size=5)
     )
     np.testing.assert_allclose(
-        compute_autocorrelation_time(chains, component_block_size=2),
-        compute_autocorrelation_time(chains, component_block_size=5),
+        compute_autocorrelation(chains, component_block_size=2),
+        compute_autocorrelation(chains, component_block_size=5),
     )
 
 
@@ -103,8 +103,8 @@ def test_diagnostics_of_zarr_store_equal_those_of_numpy_array(tmp_path: Path) ->
         compute_effective_sample_size([chain], component_block_size=3),
     )
     np.testing.assert_array_equal(
-        compute_autocorrelation_time([stored], component_block_size=3),
-        compute_autocorrelation_time([chain], component_block_size=3),
+        compute_autocorrelation([stored], component_block_size=3),
+        compute_autocorrelation([chain], component_block_size=3),
     )
 
 
