@@ -175,3 +175,52 @@ def test_gradient_is_not_evaluated_twice_at_an_accepted_point(
     optimizer.run(np.zeros(6), model)
 
     assert len(model.gradient_points) == model.num_distinct_gradient_points
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("loss_decrease_tolerance", "num_iterations", "success"), [(16.0, 3, True), (14.0, 10, False)]
+)
+def test_loss_decrease_is_measured_over_the_window(
+    loss_decrease_tolerance: float, num_iterations: int, success: bool
+) -> None:
+    """The linear loss drops by $|c|^2 = 5$ in every steepest-descent step of size one, so by 15
+    over a window of three iterations."""
+    optimizer = helpers.cm_lbfgs_optimizer(
+        helpers.armijo_globalization(),
+        CMLBFGSSettings(
+            maximum_num_iterations=10,
+            gradient_norm_tolerance=None,
+            loss_decrease_tolerance=loss_decrease_tolerance,
+            loss_decrease_window=3,
+        ),
+    )
+
+    result = optimizer.run(np.zeros(2), helpers.LinearModel(np.array([1.0, 2.0])))
+
+    assert result.num_iterations == num_iterations
+    assert result.success is success
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("gradient_norm_tolerance", "loss_decrease_tolerance", "criterion"),
+    [(10.0, 100.0, "gradient norm"), (1e-8, 100.0, "loss decrease")],
+)
+def test_the_first_criterion_that_holds_stops_the_run(
+    gradient_norm_tolerance: float, loss_decrease_tolerance: float, criterion: str
+) -> None:
+    """The gradient norm of the linear loss is $\\sqrt{5}$ at every iterate."""
+    optimizer = helpers.cm_lbfgs_optimizer(
+        helpers.armijo_globalization(),
+        CMLBFGSSettings(
+            gradient_norm_tolerance=gradient_norm_tolerance,
+            loss_decrease_tolerance=loss_decrease_tolerance,
+            loss_decrease_window=3,
+        ),
+    )
+
+    result = optimizer.run(np.zeros(2), helpers.LinearModel(np.array([1.0, 2.0])))
+
+    assert result.success
+    assert criterion in result.status_message

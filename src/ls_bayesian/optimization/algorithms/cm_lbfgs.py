@@ -125,20 +125,44 @@ class CMLBFGSSettings:
 
     The field constraints are validated on initialization.
 
+    Two criteria declare convergence, and a run stops as soon as either holds. Each is switched
+    off by `None`, at least one has to be active. The gradient norm is an absolute quantity whose
+    scale depends on the problem, e.g. on the noise level of a likelihood, whereas a loss
+    difference of a negative log posterior does not.
+
     Attributes:
         memory_size (int): Number of correction pairs to keep, $M$. Defaults to `10`, a widely
             used, moderate choice within the standard range of 3 to 20 (Nocedal & Wright,
             "Numerical Optimization", 2006, Sec. 7.2).
         maximum_num_iterations (int): Maximum number of outer iterations. Defaults to `1000`, a
             generic safeguard against non-termination; not tied to any specific problem scale.
-        gradient_norm_tolerance (Real): Convergence tolerance on the gradient norm, evaluated in
-            the optimizer's inner-product space. Defaults to `1e-6`, a typical convergence
-            tolerance for double-precision optimization.
+        gradient_norm_tolerance (Real | None): Convergence tolerance on the gradient norm,
+            evaluated in the optimizer's inner-product space. Defaults to `1e-6`, a typical
+            convergence tolerance for double-precision optimization.
+        loss_decrease_tolerance (Real | None): Converged if the loss decreased by less than this
+            over the last `loss_decrease_window` iterations. Defaults to `None` (switched off).
+        loss_decrease_window (int | None): Number of iterations over which the loss decrease is
+            measured. Set if and only if `loss_decrease_tolerance` is set. Defaults to `None`.
     """
 
     memory_size: Annotated[int, Is[lambda x: x > 0]] = 10
     maximum_num_iterations: Annotated[int, Is[lambda x: x > 0]] = 1000
-    gradient_norm_tolerance: Annotated[Real, Is[lambda x: x > 0]] = 1e-6
+    gradient_norm_tolerance: Annotated[Real, Is[lambda x: x > 0]] | None = 1e-6
+    loss_decrease_tolerance: Annotated[Real, Is[lambda x: x > 0]] | None = None
+    loss_decrease_window: Annotated[int, Is[lambda x: x > 0]] | None = None
+
+    def __post_init__(self) -> None:
+        """Check the constraints between the stopping criteria."""
+        if (self.loss_decrease_tolerance is None) != (self.loss_decrease_window is None):
+            raise ValueError(
+                "loss_decrease_tolerance and loss_decrease_window have to be set together, got "
+                f"{self.loss_decrease_tolerance} and {self.loss_decrease_window}."
+            )
+        if self.gradient_norm_tolerance is None and self.loss_decrease_tolerance is None:
+            raise ValueError(
+                "At least one of gradient_norm_tolerance and loss_decrease_tolerance has to be "
+                "set, got None for both."
+            )
 
 
 # ==================================================================================================
@@ -167,8 +191,8 @@ class CMLBFGSOptimizer(BaseOptimizer):
     `success=False` instead of raising. The two-loop recursion cannot restrict its direction to a
     radius, so strategies with a trust region are not accepted.
 
-    This class adds `maximum_num_iterations` and `gradient_norm_tolerance` (Sec.
-    `CMLBFGSSettings`) as explicit stopping criteria.
+    This class adds `maximum_num_iterations` and the convergence criteria on the gradient norm
+    and on the loss decrease (see `CMLBFGSSettings`) as explicit stopping criteria.
     """
 
     # ----------------------------------------------------------------------------------------------
@@ -218,7 +242,8 @@ class CMLBFGSOptimizer(BaseOptimizer):
         callback: IterationCallback,
     ) -> RunOutcome:
         """Run the outer iteration: two-loop recursion for the direction, globalization for the
-        step, cautious updating for whether to store the new correction pair, until convergence or
+        step, cautious updating for whether to store the new correction pair, until convergence
+        (gradient norm or loss decrease) or
         `maximum_num_iterations` is reached, or the globalization fails to find an acceptable step.
         In the latter case the last accepted iterate is returned with `success=False`; the failed
         iteration is not reported to `callback`.
@@ -239,10 +264,13 @@ class CMLBFGSOptimizer(BaseOptimizer):
         current_gradient = model.evaluate_gradient(current_point)
         gradient_norm = model.evaluate_norm(current_gradient)
         iteration = 0
-        converged = gradient_norm <= self._settings.gradient_norm_tolerance
+        window = self._settings.loss_decrease_window
+        # The losses at the ends of the window, i.e. of the last `window + 1` iterates
+        recent_losses = deque([current_loss], maxlen=None if window is None else window + 1)
+        convergence_message = self._check_convergence(gradient_norm, recent_losses)
         globalization_failed = False
 
-        while not converged and iteration < self._settings.maximum_num_iterations:
+        while convergence_message is None and iteration < self._settings.maximum_num_iterations:
             search_direction = self._two_loop_recursion(current_gradient, correction_pairs, model)
 
             step_result = self._globalization.take_step(
@@ -285,13 +313,11 @@ class CMLBFGSOptimizer(BaseOptimizer):
             iteration += 1
             self._log_debug_iteration_detail(iteration, step_result.detail, pair_accepted)
             callback(current_loss, gradient_norm)
-            converged = gradient_norm <= self._settings.gradient_norm_tolerance
+            recent_losses.append(current_loss)
+            convergence_message = self._check_convergence(gradient_norm, recent_losses)
 
-        if converged:
-            status_message = (
-                f"Converged: gradient norm {gradient_norm:.3e} <= tolerance "
-                f"{self._settings.gradient_norm_tolerance:.3e}."
-            )
+        if convergence_message is not None:
+            status_message = convergence_message
         elif globalization_failed:
             status_message = (
                 f"{self._globalization.name} failed after {iteration} iterations (gradient norm "
@@ -301,7 +327,34 @@ class CMLBFGSOptimizer(BaseOptimizer):
             status_message = (
                 f"Did not converge within {self._settings.maximum_num_iterations} iterations."
             )
+        converged = convergence_message is not None
         return RunOutcome(current_point, iteration, converged, status_message)
+
+    # ----------------------------------------------------------------------------------------------
+    def _check_convergence(self, gradient_norm: float, recent_losses: deque[float]) -> str | None:
+        """Return the termination message of the first criterion that holds, or `None`.
+
+        Args:
+            gradient_norm (float): Gradient norm at the current iterate.
+            recent_losses (deque[float]): Losses of the latest iterates, oldest first, at most
+                `loss_decrease_window + 1` of them.
+        """
+        gradient_tolerance = self._settings.gradient_norm_tolerance
+        if gradient_tolerance is not None and gradient_norm <= gradient_tolerance:
+            return (
+                f"Converged: gradient norm {gradient_norm:.3e} <= tolerance "
+                f"{gradient_tolerance:.3e}."
+            )
+        loss_tolerance = self._settings.loss_decrease_tolerance
+        window = self._settings.loss_decrease_window
+        if loss_tolerance is not None and len(recent_losses) == window + 1:
+            loss_decrease = recent_losses[0] - recent_losses[-1]
+            if loss_decrease < loss_tolerance:
+                return (
+                    f"Converged: loss decrease {loss_decrease:.3e} over the last {window} "
+                    f"iterations < tolerance {loss_tolerance:.3e}."
+                )
+        return None
 
     # ----------------------------------------------------------------------------------------------
     def _two_loop_recursion(

@@ -30,6 +30,8 @@ from ls_bayesian.optimization.components.truncated_cg import TruncatedCGSettings
         (CMLBFGSSettings, {"memory_size": 0}),
         (CMLBFGSSettings, {"maximum_num_iterations": 0}),
         (CMLBFGSSettings, {"gradient_norm_tolerance": -1e-6}),
+        (CMLBFGSSettings, {"loss_decrease_tolerance": 0.0, "loss_decrease_window": 5}),
+        (CMLBFGSSettings, {"loss_decrease_tolerance": 1.0, "loss_decrease_window": 0}),
         (NewtonCGSettings, {"maximum_num_iterations": 0}),
         (NewtonCGSettings, {"gradient_norm_tolerance": 0.0}),
         (NewtonCGSettings, {"maximum_forcing_term": 1.0}),  # the forcing term lies in (0, 1)
@@ -60,6 +62,22 @@ def test_single_field_constraints_are_enforced(
 def test_strong_wolfe_requires_curvature_constant_above_sufficient_decrease_constant() -> None:
     with pytest.raises(ValueError, match="curvature_constant"):
         StrongWolfeLineSearchSettings(sufficient_decrease_constant=0.5, curvature_constant=0.5)
+
+
+# --------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("invalid_arguments", "message"),
+    [
+        ({"loss_decrease_tolerance": 0.5}, "set together"),
+        ({"loss_decrease_window": 25}, "set together"),
+        ({"gradient_norm_tolerance": None}, "At least one"),
+    ],
+)
+def test_cm_lbfgs_stopping_criteria_are_consistent(
+    invalid_arguments: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        CMLBFGSSettings(**invalid_arguments)
 
 
 # --------------------------------------------------------------------------------------------------
